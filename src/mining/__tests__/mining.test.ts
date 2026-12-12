@@ -114,7 +114,7 @@ describe('directly-follows graph', () => {
 
   it('keeps activity names containing arrows intact', () => {
     const odd = computeDFG({
-      cases: [{ id: 'x', variant: 'a->b > c', events: [
+      cases: [{ id: 'x', variant: 'a->b > c', end: 2, events: [
         { caseId: 'x', activity: 'a->b', timestamp: 0 },
         { caseId: 'x', activity: 'c', timestamp: 1 },
       ] }],

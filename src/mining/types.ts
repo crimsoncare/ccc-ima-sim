@@ -21,6 +21,8 @@ export interface Case {
   events: ProcessEvent[];
   /** Activity sequence joined into a key; equal keys mean equal variants. */
   variant: string;
+  /** When the last activity finished (minutes after opening). */
+  end: number;
 }
 
 export interface EventLog {

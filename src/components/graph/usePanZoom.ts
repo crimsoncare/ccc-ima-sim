@@ -35,7 +35,7 @@ export function fitTransform(
   };
 }
 
-export function usePanZoom(contentW: number, contentH: number, bottomInset = 0) {
+export function usePanZoom(contentW: number, contentH: number, topInset = 0, bottomInset = 0) {
   const [element, setElement] = useState<SVGSVGElement | null>(null);
   const [transform, setTransform] = useState<Transform>({ x: 0, y: 0, k: 1 });
   const [dragging, setDragging] = useState(false);
@@ -48,8 +48,10 @@ export function usePanZoom(contentW: number, contentH: number, bottomInset = 0) 
   const fit = useCallback(() => {
     if (!element) return;
     const { width, height } = element.getBoundingClientRect();
-    setTransform(fitTransform(width, height - bottomInset, contentW, contentH));
-  }, [element, contentW, contentH, bottomInset]);
+    // Fit into the area left between overlaid controls, then shift below the top ones.
+    const fitted = fitTransform(width, height - topInset - bottomInset, contentW, contentH);
+    setTransform({ ...fitted, y: fitted.y + topInset });
+  }, [element, contentW, contentH, topInset, bottomInset]);
 
   // Refit whenever the content or the viewport changes size.
   useEffect(() => {

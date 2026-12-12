@@ -41,7 +41,11 @@ is no charting or graph-rendering dependency.
     names, their share of each phase and optional steps are assumptions. It is
     opt-in in the UI and must always be labelled as illustrative.
 - `src/components/graph/` — `layout.ts` (ELK), `geometry.ts` (paths, arrows,
-  label placement), `usePanZoom.ts`, `ProcessGraph.tsx` (presentational SVG).
+  label placement), `usePanZoom.ts`, `ProcessGraph.tsx` (presentational SVG),
+  `TokenLayer.tsx` + `useProcessAnimation.tsx` (process animation; the clock is
+  `src/store/animation-clock.ts`, the per-case tracks `src/mining/animation.ts`).
+  Travel between activities is a visual device borrowed from the end of each
+  stay; cases always arrive exactly when the next activity starts.
 - `src/components/charts/` — `Histogram`, `IntervalChart`.
 - `src/components/analysis/` — panels of the Analysis workspace.
 - `src/routes/` — `index.tsx` (dashboard), `analysis.tsx`, `simulation.tsx`.
@@ -58,7 +62,6 @@ is no charting or graph-rendering dependency.
   them rather than introducing new hues.
 
 ## Not implemented
-- Process animation (cases moving along edges).
 - Drag-to-select on histograms.
 - Persisting state across reloads (everything is recomputed on load).
 - Mobile layout for the Analysis workspace (designed for ≥1100px).

@@ -44,13 +44,18 @@ export function extractEventLog(
       if (WAITING_STATES.has(state.stateCode) && state.end - state.start < MIN_WAIT) continue;
       events.push({ caseId: patient.id, activity, timestamp: state.start });
     }
-    return toCase(patient.id, events);
+    return toCase(patient.id, events, lastEnd(patient));
   });
   return { cases };
 }
 
-export function toCase(id: string, events: ProcessEvent[]): Case {
-  return { id, events, variant: events.map((e) => e.activity).join(' > ') };
+export function toCase(id: string, events: ProcessEvent[], end: number): Case {
+  return { id, events, variant: events.map((e) => e.activity).join(' > '), end };
+}
+
+/** When the patient's last recorded state finished. */
+export function lastEnd(patient: PatientTrace): number {
+  return patient.timeline.reduce((latest, t) => Math.max(latest, t.end ?? t.start), 0);
 }
 
 /** Pick the patients out of a finished simulation. */

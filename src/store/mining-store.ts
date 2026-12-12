@@ -32,6 +32,8 @@ interface MiningState {
   aggregation: AggregationMethod;
   timeUnit: TimeUnit;
   selection: Selection | null;
+  /** Activity sequence to emphasise in the graph (e.g. a hovered variant). */
+  highlightPath: string[] | null;
 
   setTraces: (traces: PatientTrace[]) => void;
   setDetail: (detail: ModelDetail) => void;
@@ -44,6 +46,7 @@ interface MiningState {
   setAggregation: (method: AggregationMethod) => void;
   setTimeUnit: (unit: TimeUnit) => void;
   select: (selection: Selection | null) => void;
+  setHighlightPath: (path: string[] | null) => void;
 }
 
 function derive(traces: PatientTrace[], detail: ModelDetail, filters: CaseFilter[]) {
@@ -64,6 +67,7 @@ export const useMiningStore = create<MiningState>((set, get) => ({
   aggregation: 'median',
   timeUnit: 'minutes',
   selection: null,
+  highlightPath: null,
 
   setTraces: (traces) =>
     set({ traces, filters: [], selection: null, ...derive(traces, get().detail, []) }),
@@ -96,4 +100,5 @@ export const useMiningStore = create<MiningState>((set, get) => ({
   setAggregation: (aggregation) => set({ aggregation }),
   setTimeUnit: (timeUnit) => set({ timeUnit }),
   select: (selection) => set({ selection }),
+  setHighlightPath: (highlightPath) => set({ highlightPath }),
 }));

@@ -3,9 +3,13 @@
  */
 import { useMemo } from 'react';
 import { ProcessGraph } from '@/components/graph/ProcessGraph';
+import { useProcessAnimation } from '@/components/graph/useProcessAnimation';
 import { LEGEND_PHASES, phaseOf } from '@/mining/activities';
 import { selectGraphView } from '@/mining/graph-view';
+import type { Case } from '@/mining/types';
 import { useMiningStore } from '@/store/mining-store';
+
+const NO_CASES: Case[] = [];
 
 export function useGraphView() {
   const model = useMiningStore((s) => s.model);
@@ -24,6 +28,9 @@ export function ExplorerGraph() {
   const timeUnit = useMiningStore((s) => s.timeUnit);
   const selection = useMiningStore((s) => s.selection);
   const select = useMiningStore((s) => s.select);
+  const highlightPath = useMiningStore((s) => s.highlightPath);
+  const cases = useMiningStore((s) => s.model?.eventLog.cases) ?? NO_CASES;
+  const animation = useProcessAnimation(cases);
 
   const phases = useMemo(() => {
     const present = new Set(view?.nodes.map((n) => phaseOf(n.activity).id));
@@ -48,8 +55,12 @@ export function ExplorerGraph() {
         timeUnit={timeUnit}
         selection={selection}
         onSelect={select}
+        topInset={48}
         bottomInset={44}
+        highlightPath={highlightPath}
+        overlay={animation.overlay}
       />
+      {animation.controls}
       <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-x-4 gap-y-1 rounded-md bg-white/85 px-2.5 py-1.5 text-xs text-slate-600">
         {phases.map((p) => (
           <span key={p.id} className="flex items-center gap-1.5">

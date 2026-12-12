@@ -15,13 +15,14 @@ export function seededTraces(seed = 42): PatientTrace[] {
   return patientTraces(sim.actors);
 }
 
-/** Hand-written log: each string is a case, letters are activities one minute apart. */
+/** Hand-written log: each string is a case, letters are activities one minute apart, each lasting a minute. */
 export function logOf(...sequences: string[]): EventLog {
   return {
     cases: sequences.map((seq, i) =>
       toCase(
         `c${i + 1}`,
         seq.split('').map((activity, t) => ({ caseId: `c${i + 1}`, activity, timestamp: t })),
+        seq.length,
       ),
     ),
   };

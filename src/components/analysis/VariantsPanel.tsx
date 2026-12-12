@@ -2,7 +2,7 @@
  * Variants tab: every distinct end-to-end path, most common first.
  * Tick variants and filter the whole explorer down to them.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui';
 import { phaseOf } from '@/mining/activities';
 import { useMiningStore } from '@/store/mining-store';
@@ -12,6 +12,9 @@ const PAGE = 8;
 export function VariantsPanel() {
   const model = useMiningStore((s) => s.model);
   const addFilter = useMiningStore((s) => s.addFilter);
+  const setHighlightPath = useMiningStore((s) => s.setHighlightPath);
+  // Never leave a path highlighted after this tab goes away.
+  useEffect(() => () => setHighlightPath(null), [setHighlightPath]);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [visible, setVisible] = useState(PAGE);
 
@@ -42,7 +45,7 @@ export function VariantsPanel() {
     <div>
       <p className="text-sm text-slate-600">
         {variants.length.toLocaleString()} {variants.length === 1 ? 'variant' : 'variants'} across{' '}
-        {eventLog.cases.length.toLocaleString()} cases. A variant is one exact sequence of activities.
+        {eventLog.cases.length.toLocaleString()} cases. A variant is one exact sequence of activities. Hover one to trace it in the graph.
       </p>
 
       <div className="sticky top-0 z-10 -mx-4 mt-3 flex items-center justify-between gap-2 border-y border-slate-200 bg-white px-4 py-2">
@@ -58,7 +61,7 @@ export function VariantsPanel() {
 
       <ul className="mt-3 space-y-2">
         {variants.slice(0, visible).map((v) => (
-          <li key={v.id}>
+          <li key={v.id} onMouseEnter={() => setHighlightPath(v.activities)} onMouseLeave={() => setHighlightPath(null)}>
             <label
               className={`block cursor-pointer rounded-lg border p-3 transition-colors ${
                 checked.has(v.id) ? 'border-blue-500 bg-blue-50/50' : 'border-slate-200 hover:border-slate-300'

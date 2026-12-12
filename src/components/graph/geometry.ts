@@ -145,3 +145,16 @@ export function placeLabel(
   }
   return fallback!;
 }
+
+/** The point a fraction `t` (0–1) of the way along a polyline, by length. */
+export function pointAlong(points: Point[], t: number): Point {
+  if (points.length === 0) return { x: 0, y: 0 };
+  const target = Math.max(0, Math.min(1, t)) * polylineLength(points);
+  let walked = 0;
+  for (let i = 1; i < points.length; i++) {
+    const len = Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+    if (walked + len >= target && len > 0) return towards(points[i - 1], points[i], (target - walked) / len);
+    walked += len;
+  }
+  return points[points.length - 1];
+}

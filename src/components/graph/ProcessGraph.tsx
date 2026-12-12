@@ -4,7 +4,7 @@
  * Nodes are activities (dot colour = phase), edges are observed hand-overs
  * (stroke width = frequency). Clicking a node or an edge selects it.
  */
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { isTerminal, phaseOf, PROCESS_END, PROCESS_START } from '@/mining/activities';
 import { aggregate, formatTime } from '@/mining/throughput';
 import {
@@ -44,11 +44,16 @@ interface ProcessGraphProps {
   timeUnit: TimeUnit;
   selection: Selection | null;
   onSelect: (selection: Selection | null) => void;
-  /** Pixels at the bottom kept clear when fitting (e.g. for an overlaid legend). */
+  /** Pixels at the top / bottom kept clear when fitting (for overlaid controls or a legend). */
+  topInset?: number;
   bottomInset?: number;
+  /** A path (sequence of activities) to emphasise; everything off it is dimmed. */
+  highlightPath?: string[] | null;
+  /** Extra content drawn over the graph in layout coordinates (e.g. animated cases). */
+  overlay?: (layout: GraphLayout) => ReactNode;
 }
 
-export function ProcessGraph({ nodes, edges, kpi, aggregation, timeUnit, selection, onSelect, bottomInset = 0 }: ProcessGraphProps) {
+export function ProcessGraph({ nodes, edges, kpi, aggregation, timeUnit, selection, onSelect, topInset = 0, bottomInset = 0, highlightPath, overlay }: ProcessGraphProps) {
   const [layout, setLayout] = useState<GraphLayout | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
@@ -83,7 +88,7 @@ export function ProcessGraph({ nodes, edges, kpi, aggregation, timeUnit, selecti
     // eslint-disable-next-line react-hooks/exhaustive-deps -- structureKey captures nodes/edges
   }, [structureKey]);
 
-  const panZoom = usePanZoom(layout?.width ?? 0, layout?.height ?? 0, bottomInset);
+  const panZoom = usePanZoom(layout?.width ?? 0, layout?.height ?? 0, topInset, bottomInset);
   const { transform } = panZoom;
 
   const nodeByActivity = useMemo(() => new Map(nodes.map((n) => [n.activity, n])), [nodes]);
@@ -123,6 +128,15 @@ export function ProcessGraph({ nodes, edges, kpi, aggregation, timeUnit, selecti
     }
     return visuals;
   }, [layout, edgeByKey, maxFrequency, labelThreshold, kpi, aggregation, timeUnit]);
+
+  const highlight = useMemo(() => {
+    if (!highlightPath) return null;
+    const sequence = [PROCESS_START, ...highlightPath, PROCESS_END];
+    const onPath = new Set(sequence);
+    for (let i = 0; i + 1 < sequence.length; i++) onPath.add(edgeKey(sequence[i], sequence[i + 1]));
+    return onPath;
+  }, [highlightPath]);
+  const dim = (id: string) => (highlight && !highlight.has(id) ? 0.2 : 1);
 
   if (error) {
     return <GraphMessage>Could not lay out the graph: {error}</GraphMessage>;
@@ -187,6 +201,8 @@ export function ProcessGraph({ nodes, edges, kpi, aggregation, timeUnit, selecti
                 tabIndex={0}
                 aria-label={`${edge.source} to ${edge.target}, ${data.frequency.toLocaleString()} cases`}
                 className="cursor-pointer outline-none"
+                opacity={dim(edge.id)}
+                style={{ transition: 'opacity 150ms' }}
                 onMouseEnter={() => setHovered(edge.id)}
                 onMouseLeave={() => setHovered(null)}
                 onFocus={() => setHovered(edge.id)}
@@ -251,6 +267,8 @@ export function ProcessGraph({ nodes, edges, kpi, aggregation, timeUnit, selecti
                 tabIndex={0}
                 aria-label={`${node.id}, ${data.frequency.toLocaleString()} events`}
                 className="cursor-pointer outline-none"
+                opacity={dim(node.id)}
+                style={{ transition: 'opacity 150ms' }}
                 onMouseEnter={() => setHovered(node.id)}
                 onMouseLeave={() => setHovered(null)}
                 onFocus={() => setHovered(node.id)}
@@ -307,6 +325,7 @@ export function ProcessGraph({ nodes, edges, kpi, aggregation, timeUnit, selecti
               </g>
             );
           })}
+          {overlay?.(layout)}
         </g>
       </svg>
 

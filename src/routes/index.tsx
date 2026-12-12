@@ -6,6 +6,7 @@ import { useMemo } from 'react';
 import { Link } from '@tanstack/react-router';
 import { bottleneckOf, compare, summarize, formatDelta, type Comparison } from '@/analysis/findings';
 import { ProcessGraph } from '@/components/graph/ProcessGraph';
+import { useProcessAnimation } from '@/components/graph/useProcessAnimation';
 import { ComparisonCharts } from '@/components/simulation/ComparisonCharts';
 import { EvidenceCharts } from '@/components/simulation/EvidenceCharts';
 import { Timeline } from '@/components/simulation/Timeline';
@@ -14,8 +15,11 @@ import { WorkflowChevron } from '@/components/workflow/WorkflowChevron';
 import { clockTime, duration, percent } from '@/lib/format';
 import { extractEventLog } from '@/mining/event-log';
 import { buildProcessModel } from '@/mining/model';
+import type { Case } from '@/mining/types';
 import { useMiningStore } from '@/store/mining-store';
 import { TRACE_SESSIONS, useSimulationStore } from '@/store/simulation-store';
+
+const NO_CASES: Case[] = [];
 
 function Section({ id, title, lead, children }: { id: string; title: string; lead: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -97,6 +101,8 @@ export function DashboardPage() {
   // The dashboard always shows the real simulated states, whatever the Analysis page is set to.
   const model = useMemo(() => (traces.length > 0 ? buildProcessModel(extractEventLog(traces)) : null), [traces]);
 
+  const animation = useProcessAnimation(model?.eventLog.cases ?? NO_CASES);
+
   const altOptions = [teams - 1, teams + 1, teams + 2, teams + 4]
     .filter((n) => n >= 1)
     .map((n) => ({ value: String(n), label: `${n} teams` }));
@@ -156,13 +162,13 @@ export function DashboardPage() {
         title="How patients move through the clinic"
         lead={
           model
-            ? `Each of the ${model.eventLog.cases.length.toLocaleString()} visits in ${TRACE_SESSIONS.toLocaleString()} simulated sessions follows one of ${model.variants.length} paths. They differ only in where the patient had to wait. Numbers on the lines are visits taking that step.`
+            ? `Each of the ${model.eventLog.cases.length.toLocaleString()} visits in ${TRACE_SESSIONS.toLocaleString()} simulated sessions follows one of ${model.variants.length} paths. They differ only in where the patient had to wait. Numbers on the lines are visits taking that step. Play the animation to watch an evening unfold: dots are patients on the move, and the dark badges count who is at each step right now.`
             : 'Mining the simulated visits…'
         }
       >
         {model ? (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_20rem]">
-            <Card className="h-[720px] overflow-hidden bg-slate-50">
+            <Card className="relative h-[720px] overflow-hidden bg-slate-50">
               <ProcessGraph
                 nodes={model.dfg.nodes}
                 edges={model.dfg.edges}
@@ -171,7 +177,10 @@ export function DashboardPage() {
                 timeUnit="minutes"
                 selection={null}
                 onSelect={() => {}}
+                topInset={48}
+                overlay={animation.overlay}
               />
+              {animation.controls}
             </Card>
             <Card className="p-5">
               <h3 className="text-sm font-semibold text-slate-900">Paths taken</h3>

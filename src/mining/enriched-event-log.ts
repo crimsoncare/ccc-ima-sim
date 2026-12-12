@@ -10,7 +10,7 @@
  * view as illustrative wherever it is shown.
  */
 import { StateCodes } from '@/core/actor';
-import { MIN_WAIT, toCase } from './event-log';
+import { MIN_WAIT, lastEnd, toCase } from './event-log';
 import type { EventLog, PatientTrace, ProcessEvent } from './types';
 
 /** Deterministic per-case hash so optional steps are stable across renders. */
@@ -159,7 +159,7 @@ export function extractEnrichedEventLog(patients: PatientTrace[]): EventLog {
       push('Follow-up Scheduling', ts[2]);
     }
 
-    return toCase(id, caseEvents);
+    return toCase(id, caseEvents, lastEnd(patient));
   });
   return { cases };
 }
