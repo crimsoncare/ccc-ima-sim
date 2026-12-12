@@ -30,5 +30,5 @@ Contact:
 Presentations:
  - [Slides from SSRFC 2017](/doc/20170204-SSFRC-presentation.pdf) [pdf]
 
-### Screenshots
-![Timeline view](/doc/screenshot.png?raw=true)
+### Screenshot
+![Process explorer with the animation paused mid-evening: dots are patients on the move, dark badges count who is at each step](/doc/screenshot.png?raw=true)

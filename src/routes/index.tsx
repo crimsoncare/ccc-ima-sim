@@ -3,7 +3,7 @@
  * simulation runs. No figure or conclusion on this page is hard-coded.
  */
 import { useMemo } from 'react';
-import { Link } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { bottleneckOf, compare, summarize, formatDelta, type Comparison } from '@/analysis/findings';
 import { ProcessGraph } from '@/components/graph/ProcessGraph';
 import { useProcessAnimation } from '@/components/graph/useProcessAnimation';
@@ -16,7 +16,7 @@ import { clockTime, duration, percent } from '@/lib/format';
 import { extractEventLog } from '@/mining/event-log';
 import { buildProcessModel } from '@/mining/model';
 import type { Case } from '@/mining/types';
-import { useMiningStore } from '@/store/mining-store';
+import { useMiningStore, type Selection } from '@/store/mining-store';
 import { TRACE_SESSIONS, useSimulationStore } from '@/store/simulation-store';
 
 const NO_CASES: Case[] = [];
@@ -101,6 +101,17 @@ export function DashboardPage() {
   // The dashboard always shows the real simulated states, whatever the Analysis page is set to.
   const model = useMemo(() => (traces.length > 0 ? buildProcessModel(extractEventLog(traces)) : null), [traces]);
 
+  // Clicking a step or connection here opens it in the Analysis workspace.
+  const navigate = useNavigate();
+  const openInAnalysis = (selection: Selection | null) => {
+    if (!selection) return;
+    const mining = useMiningStore.getState();
+    // This graph shows the simulated states, so Analysis must be on them too.
+    if (mining.detail !== 'states') mining.setDetail('states');
+    mining.select(selection);
+    void navigate({ to: '/analysis' });
+  };
+
   const animation = useProcessAnimation(model?.eventLog.cases ?? NO_CASES);
 
   const altOptions = [teams - 1, teams + 1, teams + 2, teams + 4]
@@ -162,7 +173,7 @@ export function DashboardPage() {
         title="How patients move through the clinic"
         lead={
           model
-            ? `Each of the ${model.eventLog.cases.length.toLocaleString()} visits in ${TRACE_SESSIONS.toLocaleString()} simulated sessions follows one of ${model.variants.length} paths. They differ only in where the patient had to wait. Numbers on the lines are visits taking that step. Play the animation to watch an evening unfold: dots are patients on the move, and the dark badges count who is at each step right now.`
+            ? `Each of the ${model.eventLog.cases.length.toLocaleString()} visits in ${TRACE_SESSIONS.toLocaleString()} simulated sessions follows one of ${model.variants.length} paths. They differ only in where the patient had to wait. Numbers on the lines are visits taking that step. Play the animation to watch an evening unfold: dots are patients on the move, and the dark badges count who is at each step right now. Click a step to open it in Analysis.`
             : 'Mining the simulated visits…'
         }
       >
@@ -176,7 +187,7 @@ export function DashboardPage() {
                 aggregation="median"
                 timeUnit="minutes"
                 selection={null}
-                onSelect={() => {}}
+                onSelect={openInAnalysis}
                 topInset={48}
                 overlay={animation.overlay}
               />
