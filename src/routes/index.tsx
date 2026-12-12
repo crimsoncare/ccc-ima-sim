@@ -1,408 +1,303 @@
-import { useEffect, useMemo, useState } from 'react';
+/**
+ * Dashboard: the staffing question, told with numbers computed from the
+ * simulation runs. No figure or conclusion on this page is hard-coded.
+ */
+import { useMemo } from 'react';
 import { Link } from '@tanstack/react-router';
-import { useSimulationStore } from '@/store/simulation-store';
-import { useMiningStore } from '@/store/mining-store';
-import { SvgProcessGraph } from '@/components/process-graph/SvgProcessGraph';
-import { GraphControls } from '@/components/process-graph/GraphControls';
-import { WorkflowChevron } from '@/components/workflow/WorkflowChevron';
-import { DetailPanel } from '@/components/process-graph/DetailPanel';
-import { VariantList } from '@/components/variant-panel/VariantList';
-import { VariantHistogram } from '@/components/variant-panel/VariantHistogram';
-import { MonteCarloCharts } from '@/components/simulation/MonteCarloCharts';
+import { bottleneckOf, compare, summarize, formatDelta, type Comparison } from '@/analysis/findings';
+import { ProcessGraph } from '@/components/graph/ProcessGraph';
 import { ComparisonCharts } from '@/components/simulation/ComparisonCharts';
+import { EvidenceCharts } from '@/components/simulation/EvidenceCharts';
 import { Timeline } from '@/components/simulation/Timeline';
-import { computeAllThroughputTimes } from '@/mining/throughput';
+import { BarRow, Button, Card, SegmentedControl, Spinner } from '@/components/ui';
+import { WorkflowChevron } from '@/components/workflow/WorkflowChevron';
+import { clockTime, duration, percent } from '@/lib/format';
+import { extractEventLog } from '@/mining/event-log';
+import { buildProcessModel } from '@/mining/model';
+import { useMiningStore } from '@/store/mining-store';
+import { TRACE_SESSIONS, useSimulationStore } from '@/store/simulation-store';
 
-// ── KPI metric ────────────────────────────────────────────
-function Metric({ value, label, accent }: { value: string; label: string; accent?: boolean }) {
+function Section({ id, title, lead, children }: { id: string; title: string; lead: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="text-center px-4 border-r border-gray-100 last:border-r-0">
-      <div className={`text-4xl font-extrabold tracking-tight ${accent ? 'text-red-600' : 'text-gray-900'}`}>{value}</div>
-      <div className="text-[11px] text-gray-400 uppercase tracking-wider mt-1.5">{label}</div>
-    </div>
-  );
-}
-
-// ── Section with narrative question ───────────────────────
-function NarrativeSection({ id, question, answer, children }: {
-  id?: string; question: string; answer: string; children: React.ReactNode;
-}) {
-  return (
-    <section id={id} className="mb-16 scroll-mt-12">
-      <div className="mb-5">
-        <h2 className="text-2xl font-bold text-gray-900">{question}</h2>
-        <p className="text-sm text-gray-500 mt-1 max-w-3xl leading-relaxed">{answer}</p>
-      </div>
+    <section id={id} className="scroll-mt-6">
+      <h2 className="text-xl font-semibold text-slate-900">{title}</h2>
+      <p className="mb-5 mt-1.5 max-w-3xl text-sm leading-relaxed text-slate-600">{lead}</p>
       {children}
     </section>
   );
 }
 
-export function IndexPage() {
-  const { lastSimulation, monteCarloResults, comparisonResults, comparisonLabel, isComparingRunning, runSimulation, runMonteCarlo, runComparison, isRunning, params } = useSimulationStore();
-  const { eventLog, dfg, variants, happyPath } = useMiningStore();
+function Stat({ value, label, note }: { value: string; label: string; note?: string }) {
+  return (
+    <div>
+      <div className="text-xs text-slate-500">{label}</div>
+      <div className="mt-0.5 text-3xl font-semibold tabular-nums tracking-tight text-slate-900">{value}</div>
+      {note && <div className="mt-0.5 text-xs text-slate-500">{note}</div>}
+    </div>
+  );
+}
 
-  // Auto-generate data on first load
-  useEffect(() => {
-    if (!lastSimulation && !isRunning) {
-      runSimulation();
-      setTimeout(() => runMonteCarlo(10000), 500);
-    }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+function Pending({ children }: { children: React.ReactNode }) {
+  return (
+    <Card className="flex items-center justify-center gap-2 p-10 text-sm text-slate-500">
+      <Spinner /> {children}
+    </Card>
+  );
+}
 
-  // Auto-trigger 6-CT comparison after main MC completes
-  useEffect(() => {
-    if (monteCarloResults && !comparisonResults && !isComparingRunning) {
-      const altParams = { ...params, numClinicalTeams: 6 };
-      runComparison('6 Clinical Teams', altParams, 5000);
-    }
-  }, [monteCarloResults]); // eslint-disable-line react-hooks/exhaustive-deps
+/** Plain-language reading of the comparison; every clause is driven by the data. */
+function verdict(c: Comparison): string[] {
+  const { base, alt } = c;
+  const lines: string[] = [];
 
-  const bottleneck = useMemo(() => {
-    if (!dfg) return null;
-    const edgeTimes = computeAllThroughputTimes(dfg);
-    let worst = { source: '', target: '', time: 0 };
-    for (const e of edgeTimes) {
-      if (e.aggregated > worst.time) worst = { source: e.source, target: e.target, time: e.aggregated };
-    }
-    return worst.source ? worst : null;
-  }, [dfg]);
+  lines.push(
+    c.clinicEnd.direction === 'flat'
+      ? `Clinic end time barely moves: the median session ends at ${clockTime(base.medianClinicEnd)} with ${base.numClinicalTeams} teams and ${clockTime(alt.medianClinicEnd)} with ${alt.numClinicalTeams}.`
+      : `The median session ends ${Math.abs(Math.round(c.clinicEnd.diff))} minutes ${c.clinicEnd.direction === 'lower' ? 'earlier' : 'later'} (${clockTime(base.medianClinicEnd)} → ${clockTime(alt.medianClinicEnd)}).`,
+  );
+  lines.push(
+    `Sessions running past the ${clockTime(base.targetTime)} target go from ${percent(base.overrunShare)} to ${percent(alt.overrunShare)}.`,
+  );
+  lines.push(
+    c.waitForTeam.direction === 'flat'
+      ? `Patients wait about as long for a clinical team (${duration(base.meanWaitForTeam)} → ${duration(alt.meanWaitForTeam)}).`
+      : `Patients wait ${c.waitForTeam.direction === 'lower' ? 'less' : 'more'} for a clinical team: ${duration(base.meanWaitForTeam)} → ${duration(alt.meanWaitForTeam)} on average.`,
+  );
+  lines.push(
+    c.waitForAttending.direction === 'flat'
+      ? `The wait for an attending does not improve (${duration(base.meanWaitForAttending)} → ${duration(alt.meanWaitForAttending)}): the same ${alt.numAttendings} attendings serve every team.`
+      : `The wait for an attending gets ${c.waitForAttending.direction === 'lower' ? 'shorter' : 'longer'}: ${duration(base.meanWaitForAttending)} → ${duration(alt.meanWaitForAttending)} with the same ${alt.numAttendings} attendings.`,
+  );
+  const queue = bottleneckOf(alt);
+  if (queue !== 'none') {
+    lines.push(
+      `With ${alt.numClinicalTeams} teams the longer queue is the one for ${queue === 'attending' ? 'an attending' : 'a clinical team'} (${duration(Math.max(alt.meanWaitForAttending, alt.meanWaitForTeam))} vs ${duration(Math.min(alt.meanWaitForAttending, alt.meanWaitForTeam))}).`,
+    );
+  }
+  return lines;
+}
 
-  const caseCount = eventLog?.cases.length ?? 0;
-  const variantCount = variants?.length ?? 0;
-  const activityCount = dfg?.nodes.length ?? 0;
-  const happyPathPct = happyPath?.percentage.toFixed(0) ?? '—';
+export function DashboardPage() {
+  const params = useSimulationStore((s) => s.params);
+  const lastSimulation = useSimulationStore((s) => s.lastSimulation);
+  const runSimulation = useSimulationStore((s) => s.runSimulation);
+  const baseline = useSimulationStore((s) => s.baseline);
+  const alternative = useSimulationStore((s) => s.alternative);
+  const altClinicalTeams = useSimulationStore((s) => s.altClinicalTeams);
+  const setAltClinicalTeams = useSimulationStore((s) => s.setAltClinicalTeams);
+  const status = useSimulationStore((s) => s.status);
+  const traces = useMiningStore((s) => s.traces);
 
-  // Count case types from variant activities
-  const caseTypeCounts = useMemo(() => {
-    if (!variants) return { uc: 0, btcNew: 0, btcFu: 0 };
-    let uc = 0, btcNew = 0, btcFu = 0;
-    for (const v of variants) {
-      const acts = v.activities.join(' ');
-      const f = v.frequency;
-      if (acts.includes('History Taking')) btcNew += f;
-      else if (acts.includes('Chart Review')) btcFu += f;
-      else uc += f;
-    }
-    return { uc, btcNew, btcFu };
-  }, [variants]);
+  const teams = params.actors.clinicalTeams.length;
+  const attendings = params.actors.attendings.length;
+  const patients = params.actors.patients.length;
 
-  const sections = [
-    { id: 'overview', label: 'The Question' },
-    { id: 'process', label: 'Discovery' },
-    { id: 'patterns', label: 'Patterns' },
-    { id: 'bottleneck', label: 'Bottleneck' },
-    { id: 'evidence', label: 'Evidence' },
-    { id: 'comparison', label: '4 vs 6 Teams' },
-    { id: 'next', label: 'The Answer' },
-  ];
+  const summary = useMemo(() => (baseline ? summarize(baseline) : null), [baseline]);
+  const comparison = useMemo(() => (baseline && alternative ? compare(baseline, alternative) : null), [baseline, alternative]);
+  // The dashboard always shows the real simulated states, whatever the Analysis page is set to.
+  const model = useMemo(() => (traces.length > 0 ? buildProcessModel(extractEventLog(traces)) : null), [traces]);
 
-  // Track active section via scroll position (works inside scrolling <main>)
-  const [activeSection, setActiveSection] = useState('overview');
-  useEffect(() => {
-    const main = document.querySelector('main');
-    if (!main) return;
-    const handleScroll = () => {
-      const scrollY = main.scrollTop + main.clientHeight * 0.35;
-      let current = 'overview';
-      for (const s of sections) {
-        const el = document.getElementById(s.id);
-        if (el && el.offsetTop <= scrollY) current = s.id;
-      }
-      setActiveSection(current);
-    };
-    main.addEventListener('scroll', handleScroll, { passive: true });
-    handleScroll(); // initial
-    return () => main.removeEventListener('scroll', handleScroll);
-  }, [lastSimulation]); // eslint-disable-line react-hooks/exhaustive-deps
+  const altOptions = [teams - 1, teams + 1, teams + 2, teams + 4]
+    .filter((n) => n >= 1)
+    .map((n) => ({ value: String(n), label: `${n} teams` }));
 
   return (
-    <div className="bg-gray-50 relative">
-      {/* Sticky section nav */}
-      {lastSimulation && (
-        <div className="sticky top-0 z-20 bg-white/90 backdrop-blur-sm border-b border-gray-200 shadow-sm">
-          <div className="max-w-7xl mx-auto px-6 flex gap-1">
-            {sections.map(s => (
-              <a
-                key={s.id}
-                href={`#${s.id}`}
-                className={`text-xs px-3 py-2 rounded-t transition-colors border-b-2 ${
-                  activeSection === s.id
-                    ? 'text-blue-700 border-blue-600 font-semibold bg-blue-50/60'
-                    : 'text-gray-500 border-transparent hover:text-gray-900 hover:bg-gray-100'
-                }`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  document.getElementById(s.id)?.scrollIntoView({ behavior: 'smooth' });
-                }}
-              >
-                {s.label}
-              </a>
-            ))}
-          </div>
-        </div>
-      )}
-      <div className="max-w-7xl mx-auto px-6 py-8">
+    <div className="mx-auto max-w-6xl space-y-14 px-6 py-10">
+      {/* ── The question ── */}
+      <header>
+        <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">
+          Crimson Care Collaborative · Internal Medicine Associates
+        </p>
+        <h1 className="mt-2 max-w-3xl text-3xl font-semibold leading-tight tracking-tight text-slate-900">
+          Would more clinical teams help the clinic run on time?
+        </h1>
+        <p className="mt-3 max-w-3xl text-sm leading-relaxed text-slate-600">
+          An evening session has {patients} patients, {teams} student clinical teams and {attendings} attendings. Every
+          patient is seen by a team, the team presents to an attending, and the attending then sees the patient with
+          the team. This page simulates that session thousands of times to see where time goes, and what changes with
+          a different number of teams.
+        </p>
 
-        {/* ── THE QUESTION ─────────────────────────────────── */}
-        <div id="overview" className="mb-12 scroll-mt-12">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-xs font-semibold text-[#0091ea] uppercase tracking-widest mb-2">
-                Crimson Care Collaborative — Internal Medicine Associates, MGH
+        <Card className="mt-6 p-5">
+          <div className="mb-3 text-xs font-medium text-slate-500">A typical visit</div>
+          <div className="overflow-x-auto">
+            <div className="min-w-[640px]">
+              <WorkflowChevron />
+            </div>
+          </div>
+        </Card>
+
+        <Card className="mt-4 p-5">
+          {summary ? (
+            <>
+              <div className="grid grid-cols-2 gap-x-8 gap-y-5 md:grid-cols-4">
+                <Stat value={clockTime(summary.medianClinicEnd)} label="Median clinic end" note={`Target ${clockTime(params.targetTime)}`} />
+                <Stat value={percent(summary.overrunShare)} label="Sessions ending after target" note={`95th percentile ${clockTime(summary.p95ClinicEnd)}`} />
+                <Stat value={duration(summary.meanWaitForTeam)} label="Mean wait for a team" note="Per patient" />
+                <Stat value={duration(summary.meanWaitForAttending)} label="Mean wait for an attending" note="Incl. team’s presentation" />
+              </div>
+              <p className="mt-4 border-t border-slate-200 pt-3 text-xs text-slate-500">
+                From {summary.numSessions.toLocaleString()} simulated sessions with the current parameters. Durations
+                are drawn from the distributions on the <Link to="/simulation" className="underline">Simulation</Link> page;
+                they are modelling assumptions, not clinic records.
               </p>
-              <h1 className="text-3xl font-bold text-gray-900 leading-snug">
-                Should we increase the number of<br />
-                clinical teams to better achieve<br />
-                our design objectives?
-              </h1>
-            </div>
-            {isRunning && (
-              <div className="flex items-center gap-2 text-blue-600 text-sm">
-                <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                </svg>
-                Running simulation...
-              </div>
-            )}
-          </div>
-
-          {/* Workflow chevron — "A Typical Visit" from SSFRC paper */}
-          <div className="mt-6 bg-white rounded-xl border border-gray-200 shadow-sm p-5">
-            <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">A Typical Visit</p>
-            <WorkflowChevron />
-            <div className="mt-4 text-sm text-gray-500 leading-relaxed">
-              Each clinic session runs Tuesday 5-9 PM with {params.numClinicalTeams ?? 4} clinical teams and {params.numAttendings ?? 2} attendings
-              seeing up to {params.numPatients ?? 8} patients. The bottleneck question:
-              every patient must pass through the attending handoff, but attendings are shared across all teams.
-            </div>
-          </div>
-
-          {/* The Debate — Alice vs Bob from the paper */}
-          {lastSimulation && (
-            <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
-                <div className="flex items-center gap-2 mb-2">
-                  <div className="w-6 h-6 rounded-full bg-green-100 flex items-center justify-center text-green-700 text-xs font-bold">+</div>
-                  <h3 className="font-semibold text-gray-800">Case for more teams</h3>
-                </div>
-                <ul className="text-sm text-gray-500 space-y-1 list-disc list-inside">
-                  <li>More patients seen per session</li>
-                  <li>Patients wait less for their clinical team</li>
-                  <li>Clinic may end earlier</li>
-                  <li>More volunteering opportunities</li>
-                </ul>
-              </div>
-              <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
-                <div className="flex items-center gap-2 mb-2">
-                  <div className="w-6 h-6 rounded-full bg-red-100 flex items-center justify-center text-red-700 text-xs font-bold">&minus;</div>
-                  <h3 className="font-semibold text-gray-800">Case against more teams</h3>
-                </div>
-                <ul className="text-sm text-gray-500 space-y-1 list-disc list-inside">
-                  <li>Bottleneck may lie elsewhere (attendings)</li>
-                  <li>Patients will wait more for attending</li>
-                  <li>May not reduce total clinic duration</li>
-                  <li>Fewer patients per team (less learning)</li>
-                </ul>
-              </div>
+            </>
+          ) : (
+            <div className="flex items-center gap-2 text-sm text-slate-500">
+              <Spinner /> Simulating the current staffing…
             </div>
           )}
+        </Card>
+      </header>
 
-          {/* KPI summary */}
-          {lastSimulation && (
-            <div className="bg-white rounded-xl border border-gray-200 shadow-sm mt-4 p-5">
-              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
-                Simulation ran {caseCount.toLocaleString()} encounters to find out
-              </p>
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-6">
-                <Metric value={caseCount.toLocaleString()} label="Patient encounters" />
-                <Metric value={String(variantCount)} label="Unique pathways" />
-                <Metric value={String(activityCount)} label="Activities" />
-                <Metric value={`${happyPathPct}%`} label="Happy path" />
-                <Metric value={`${params.numAttendings ?? 2} / ${params.numClinicalTeams ?? 4}`} label="Attend / Teams" />
-                {bottleneck && <Metric value={`+${bottleneck.time.toFixed(0)}m`} label="Bottleneck delay" accent />}
+      {/* ── The process ── */}
+      <Section
+        id="process"
+        title="How patients move through the clinic"
+        lead={
+          model
+            ? `Each of the ${model.eventLog.cases.length.toLocaleString()} visits in ${TRACE_SESSIONS.toLocaleString()} simulated sessions follows one of ${model.variants.length} paths. They differ only in where the patient had to wait. Numbers on the lines are visits taking that step.`
+            : 'Mining the simulated visits…'
+        }
+      >
+        {model ? (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_20rem]">
+            <Card className="h-[720px] overflow-hidden bg-slate-50">
+              <ProcessGraph
+                nodes={model.dfg.nodes}
+                edges={model.dfg.edges}
+                kpi="frequency"
+                aggregation="median"
+                timeUnit="minutes"
+                selection={null}
+                onSelect={() => {}}
+              />
+            </Card>
+            <Card className="p-5">
+              <h3 className="text-sm font-semibold text-slate-900">Paths taken</h3>
+              <ul className="mt-4 space-y-5">
+                {model.variants.slice(0, 5).map((v) => {
+                  const waits = v.activities.filter((a) => a.startsWith('Wait'));
+                  return (
+                    <li key={v.id}>
+                      <BarRow
+                        label={waits.length === 0 ? 'No waiting' : `${waits.length} ${waits.length === 1 ? 'wait' : 'waits'}`}
+                        value={`${v.percentage.toFixed(0)}%`}
+                        share={v.percentage / 100}
+                      />
+                      <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+                        {waits.length === 0 ? 'Straight from one step to the next.' : waits.map((w, i) => (i === 0 ? w : w.toLowerCase())).join(', then ') + '.'}
+                      </p>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="mt-6 border-t border-slate-200 pt-4">
+                <Link to="/analysis" className="text-sm font-medium text-blue-700 hover:underline">
+                  Explore variants, filters and timing →
+                </Link>
               </div>
-            </div>
-          )}
-        </div>
-
-        {/* Loading skeleton */}
-        {!dfg && isRunning && (
-          <div className="mb-16">
-            <div className="h-6 w-64 bg-gray-200 rounded animate-pulse mb-3" />
-            <div className="h-4 w-96 bg-gray-100 rounded animate-pulse mb-5" />
-            <div className="bg-gray-100 rounded-xl animate-pulse" style={{ height: 400 }} />
+            </Card>
           </div>
+        ) : (
+          <Pending>Simulating sessions…</Pending>
         )}
+      </Section>
 
-        {/* ── 1. THE DISCOVERY ─────────────────────────────── */}
-        {dfg && (
-          <NarrativeSection
-            id="process"
-            question="How does the clinic actually operate?"
-            answer={`Decomposing the 5-step whiteboard model by case type (urgent care, new patients, follow-ups) and optional activities (labs, imaging, referrals) reveals ${variantCount} distinct pathways across ${caseCount.toLocaleString()} patient encounters. The process graph below shows how these case types diverge into different clinical workflows.`}
-          >
-            <div className="flex gap-4">
-              {/* Process Graph */}
-              <div className="flex-1 bg-[#f8f9fa] rounded-xl shadow-sm border border-gray-200" style={{ height: 800 }}>
-                <SvgProcessGraph />
+      {/* ── One session ── */}
+      <Section
+        id="session"
+        title="One session, minute by minute"
+        lead="A single simulated evening. Solid bars are meetings; outlined bars are waiting. Hover a row label to highlight who that person worked with."
+      >
+        <Card className="p-5">
+          {lastSimulation && (
+            <>
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-sm text-slate-600">
+                  This session ended at <strong className="font-semibold text-slate-900">{clockTime(lastSimulation.time)}</strong>
+                </span>
+                <Button onClick={runSimulation}>Simulate another session</Button>
               </div>
-              {/* Celonis-style right sidebar */}
-              <div className="w-48 shrink-0 bg-white rounded-xl shadow-sm border border-gray-200 p-4 overflow-auto" style={{ height: 800 }}>
-                <GraphControls />
+              <div className="overflow-x-auto">
+                <Timeline actors={lastSimulation.actors} />
               </div>
-            </div>
-            {/* Detail panel for selected node/edge */}
-            <div className="mt-3">
-              <DetailPanel />
-            </div>
-            <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-gray-400">
-              <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#607d8b] inline-block" /> Registration</span>
-              <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#ef6c00] inline-block" /> Waiting</span>
-              <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#2e7d32] inline-block" /> Clinical Team</span>
-              <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#00796b] inline-block" /> Handoff</span>
-              <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#1565c0] inline-block" /> Attending</span>
-              <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#e65100] inline-block" /> Optional</span>
-              <span className="ml-auto">Hover edges for details. Click to select.</span>
-            </div>
-          </NarrativeSection>
+            </>
+          )}
+        </Card>
+      </Section>
+
+      {/* ── Evidence ── */}
+      <Section
+        id="evidence"
+        title="Across thousands of sessions"
+        lead={
+          baseline
+            ? `One evening can be lucky or unlucky, so the same session was simulated ${baseline.numSessions.toLocaleString()} times with ${teams} teams. Each row shows the spread across those sessions.`
+            : 'Running the Monte Carlo simulation…'
+        }
+      >
+        {baseline ? (
+          <Card className="p-6">
+            <EvidenceCharts results={baseline} />
+          </Card>
+        ) : (
+          <Pending>Simulating sessions…</Pending>
         )}
+      </Section>
 
-        {/* ── 2. THE PATTERNS ──────────────────────────────── */}
-        {variants && variants.length > 0 && (
-          <NarrativeSection
-            id="patterns"
-            question="What patterns emerge across patient journeys?"
-            answer={`The clinic sees three case types: ${caseTypeCounts.uc} urgent care visits (streamlined path), ${caseTypeCounts.btcNew} new patients (full workup with possible labs/imaging), and ${caseTypeCounts.btcFu} follow-ups (medication reconciliation focus). Only ${happyPathPct}% follow the most common path. The variant explorer shows each pathway and its frequency.`}
-          >
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              <div className="lg:col-span-2 bg-white rounded-xl shadow-sm border border-gray-200 p-5 max-h-[520px] overflow-auto">
-                <VariantList />
-              </div>
-              <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
-                <VariantHistogram />
-              </div>
-            </div>
-          </NarrativeSection>
+      {/* ── Comparison ── */}
+      <Section
+        id="comparison"
+        title={`What changes with ${altClinicalTeams} clinical teams?`}
+        lead={`Same patients, same appointment times, same ${attendings} attendings; only the number of clinical teams differs.`}
+      >
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <span className="text-sm text-slate-600">Compare {teams} teams with</span>
+          <SegmentedControl
+            label="Alternative number of clinical teams"
+            value={String(altClinicalTeams)}
+            options={altOptions}
+            onChange={(v) => setAltClinicalTeams(Number(v))}
+          />
+        </div>
+        {comparison && baseline && alternative ? (
+          <Card className="p-6">
+            <ComparisonCharts comparison={comparison} baseline={baseline} alternative={alternative} />
+          </Card>
+        ) : status === 'error' ? (
+          <Card className="p-6 text-sm text-red-700">The comparison could not be simulated.</Card>
+        ) : (
+          <Pending>Simulating {altClinicalTeams} clinical teams…</Pending>
         )}
+      </Section>
 
-        {/* ── 3. THE BOTTLENECK ────────────────────────────── */}
-        {lastSimulation && (
-          <NarrativeSection
-            id="bottleneck"
-            question="Where does clinic flow break down?"
-            answer={bottleneck
-              ? `The longest delay occurs at "${bottleneck.source}" → "${bottleneck.target}", adding an average of ${bottleneck.time.toFixed(1)} minutes per patient. The timeline below shows a single clinic session — hover over actors to trace the handoff chain and see where time is lost.`
-              : 'Analyzing bottleneck data...'}
-          >
-            <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-5 overflow-auto">
-              <Timeline actors={lastSimulation.actors} />
-            </div>
-            <p className="text-xs text-gray-400 mt-2">
-              Hover over a label to highlight the relationships between patients, clinical teams, and attendings.
+      {/* ── The answer ── */}
+      <Section
+        id="answer"
+        title="So, should the clinic add teams?"
+        lead="What the simulation supports, stated with the numbers it produced."
+      >
+        {comparison ? (
+          <Card className="p-6">
+            <ul className="space-y-3">
+              {verdict(comparison).map((line) => (
+                <li key={line} className="flex gap-3 text-sm leading-relaxed text-slate-800">
+                  <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-400" />
+                  {line}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-5 border-t border-slate-200 pt-4 text-xs leading-relaxed text-slate-500">
+              Net effect on a patient’s time in clinic: {formatDelta(comparison.timeInClinic.diff)} on average.
+              Differences under 2 minutes are reported as no change. These are properties of the model and its assumed
+              duration distributions; they have not been validated against recorded clinic sessions.
             </p>
-          </NarrativeSection>
+          </Card>
+        ) : (
+          <Pending>Waiting for the comparison…</Pending>
         )}
-
-        {/* ── 4. THE EVIDENCE ──────────────────────────────── */}
-        {monteCarloResults && (
-          <NarrativeSection
-            id="evidence"
-            question="How confident are these findings?"
-            answer="We validated the simulation across 10,000 independent clinic sessions (80,000 patient encounters). The shaded bands show the 5th-to-95th percentile range — the findings are consistent and robust, not artifacts of a single lucky run."
-          >
-            <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
-              <MonteCarloCharts results={monteCarloResults} />
-            </div>
-          </NarrativeSection>
-        )}
-
-        {/* ── 5. THE COMPARISON (paper slides 13-15) ─────── */}
-        {monteCarloResults && (
-          <NarrativeSection
-            id="comparison"
-            question={`What happens if we go from ${params.numClinicalTeams} to 6 clinical teams?`}
-            answer={comparisonResults
-              ? `This is the paper's key experiment. We ran ${params.numClinicalTeams} CTs (grey) vs 6 CTs (blue) across thousands of simulated clinic sessions. The comparison reveals the tradeoff: more teams means shorter CT waits but potentially longer attending waits — because the same ${params.numAttendings} attendings must serve more concurrent teams.`
-              : isComparingRunning
-                ? 'Running comparison simulation...'
-                : 'Comparison will run after the main simulation completes.'}
-          >
-            {comparisonResults ? (
-              <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
-                <ComparisonCharts
-                  baseline={monteCarloResults}
-                  comparison={comparisonResults}
-                  baseLabel={`${params.numClinicalTeams} CTs (current)`}
-                  compLabel={`6 CTs (proposed)`}
-                />
-              </div>
-            ) : isComparingRunning ? (
-              <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-10 text-center text-gray-400">
-                <svg className="animate-spin h-6 w-6 mx-auto mb-2 text-blue-500" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                </svg>
-                Running 2,000 simulations with 6 clinical teams...
-              </div>
-            ) : null}
-          </NarrativeSection>
-        )}
-
-        {/* ── 6. THE ANSWER ────────────────────────────────── */}
-        <NarrativeSection
-          id="next"
-          question="So, should we add more clinical teams?"
-          answer={comparisonResults && bottleneck
-            ? `The comparison confirms: adding clinical teams does NOT significantly reduce clinic end time. Patients wait less for their CT, but wait MORE for the attending — the bottleneck shifts downstream. With ${params.numAttendings} attendings serving 6 teams instead of ${params.numClinicalTeams}, the attending queue grows. The evidence points to three alternative strategies:`
-            : bottleneck
-              ? `The simulation's largest delay (+${bottleneck.time.toFixed(0)} min) occurs at "${bottleneck.source}" → "${bottleneck.target}". The comparison above shows the tradeoff of adding more teams.`
-              : 'Run the simulation to identify the bottleneck and evaluate staffing alternatives.'}
-        >
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
-              <div className="w-8 h-8 rounded-lg bg-blue-100 flex items-center justify-center mb-3">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1565c0" strokeWidth="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-              </div>
-              <h3 className="font-semibold text-gray-800 mb-1.5">Attending Capacity</h3>
-              <p className="text-sm text-gray-500 leading-relaxed">
-                {bottleneck
-                  ? `The "${bottleneck.target}" step adds +${bottleneck.time.toFixed(0)} minutes average delay. Consider overlapping attending schedules or pre-rounding protocols.`
-                  : 'The attending handoff is the primary bottleneck. Consider overlapping attending schedules.'}
-              </p>
-            </div>
-            <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
-              <div className="w-8 h-8 rounded-lg bg-green-100 flex items-center justify-center mb-3">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2e7d32" strokeWidth="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-              </div>
-              <h3 className="font-semibold text-gray-800 mb-1.5">Scheduling Optimization</h3>
-              <p className="text-sm text-gray-500 leading-relaxed">
-                {caseTypeCounts.btcNew > 0
-                  ? `${caseTypeCounts.btcNew} new-patient visits require longer clinical team encounters. Staggering them earlier in the session could reduce cascading delays for the ${caseTypeCounts.uc} urgent care patients.`
-                  : 'Staggering new-patient appointments earlier in the session could smooth the flow.'}
-              </p>
-            </div>
-            <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
-              <div className="w-8 h-8 rounded-lg bg-orange-100 flex items-center justify-center mb-3">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#e65100" strokeWidth="2"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
-              </div>
-              <h3 className="font-semibold text-gray-800 mb-1.5">Real Data Integration</h3>
-              <p className="text-sm text-gray-500 leading-relaxed">
-                This analysis uses simulated data. Connecting to the clinic's patient tracker would
-                enable continuous monitoring with real operational insights.
-              </p>
-            </div>
-          </div>
-          <div className="mt-4 text-center">
-            <Link to="/simulation" className="inline-flex items-center gap-1.5 text-sm text-[#0091ea] font-medium hover:underline">
-              Explore the interactive simulation
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-            </Link>
-          </div>
-        </NarrativeSection>
-
-      </div>
+      </Section>
     </div>
   );
 }

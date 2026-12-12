@@ -1,145 +1,99 @@
 /**
- * Process mining state management with Zustand.
+ * Process-explorer state: the mined model plus everything the user can
+ * change about how it is viewed.
  */
 import { create } from 'zustand';
-import type {
-  EventLog,
-  DirectlyFollowsGraph,
-  Variant,
-  KpiType,
-  AggregationMethod,
-  TimeUnit,
-  ActivityMetric,
-} from '@/mining/types';
-import type { HappyPath } from '@/mining/happy-path';
+import { extractEnrichedEventLog } from '@/mining/enriched-event-log';
+import { extractEventLog } from '@/mining/event-log';
+import { applyFilters, type CaseFilter } from '@/mining/filters';
+import { buildProcessModel, type ProcessModel } from '@/mining/model';
+import type { AggregationMethod, EventLog, KpiType, PatientTrace, TimeUnit } from '@/mining/types';
 
-interface MiningStore {
-  // Data
-  eventLog: EventLog | null;
-  dfg: DirectlyFollowsGraph | null;
-  variants: Variant[] | null;
-  happyPath: HappyPath | null;
+/** 'states' mines what the simulator tracks; 'decomposed' is the illustrative refinement. */
+export type ModelDetail = 'states' | 'decomposed';
 
-  // Visibility
-  visibleNodes: Set<string>;
-  visibleEdges: Set<string>;
-  selectedVariantIds: Set<string>;
-  selectedCaseIds: Set<string> | null;
+export type Selection =
+  | { kind: 'activity'; activity: string }
+  | { kind: 'edge'; source: string; target: string };
 
-  // UI state
-  kpiType: KpiType;
-  aggregationMethod: AggregationMethod;
+interface MiningState {
+  traces: PatientTrace[];
+  detail: ModelDetail;
+  filters: CaseFilter[];
+  /** All cases at the current detail level, before filters. */
+  fullLog: EventLog | null;
+  /** Model of the cases that pass the filters. */
+  model: ProcessModel | null;
+
+  /** 0–1 slider positions; see `selectGraphView`. */
+  activityLevel: number;
+  connectionLevel: number;
+  kpi: KpiType;
+  aggregation: AggregationMethod;
   timeUnit: TimeUnit;
-  activityMetric: ActivityMetric;
-  selectedActivity: string | null;
-  selectedEdge: { source: string; target: string } | null;
+  selection: Selection | null;
 
-  // Animation
-  isAnimating: boolean;
-  animationSpeed: number;
-  animationMode: 'day' | 'hour' | 'individual';
-
-  // Setters
-  setEventLog: (log: EventLog) => void;
-  setDFG: (dfg: DirectlyFollowsGraph) => void;
-  setVariants: (variants: Variant[]) => void;
-  setHappyPath: (path: HappyPath | null) => void;
-  setVisibleNodes: (nodes: Set<string>) => void;
-  setVisibleEdges: (edges: Set<string>) => void;
-  toggleNode: (activity: string) => void;
-  toggleEdge: (edgeKey: string) => void;
-  addAllNodes: () => void;
-  setKpiType: (kpi: KpiType) => void;
-  setAggregationMethod: (method: AggregationMethod) => void;
+  setTraces: (traces: PatientTrace[]) => void;
+  setDetail: (detail: ModelDetail) => void;
+  addFilter: (filter: CaseFilter) => void;
+  removeFilter: (index: number) => void;
+  clearFilters: () => void;
+  setActivityLevel: (level: number) => void;
+  setConnectionLevel: (level: number) => void;
+  setKpi: (kpi: KpiType) => void;
+  setAggregation: (method: AggregationMethod) => void;
   setTimeUnit: (unit: TimeUnit) => void;
-  setActivityMetric: (metric: ActivityMetric) => void;
-  setSelectedActivity: (activity: string | null) => void;
-  setSelectedEdge: (edge: { source: string; target: string } | null) => void;
-  setSelectedVariantIds: (ids: Set<string>) => void;
-  setSelectedCaseIds: (ids: Set<string> | null) => void;
-  toggleVariant: (variantId: string) => void;
-  setIsAnimating: (val: boolean) => void;
-  setAnimationSpeed: (speed: number) => void;
-  setAnimationMode: (mode: 'day' | 'hour' | 'individual') => void;
+  select: (selection: Selection | null) => void;
 }
 
-export const useMiningStore = create<MiningStore>((set, get) => ({
-  eventLog: null,
-  dfg: null,
-  variants: null,
-  happyPath: null,
-  visibleNodes: new Set(),
-  visibleEdges: new Set(),
-  selectedVariantIds: new Set(),
-  selectedCaseIds: null,
-  kpiType: 'throughput_time',
-  aggregationMethod: 'median',
+function derive(traces: PatientTrace[], detail: ModelDetail, filters: CaseFilter[]) {
+  if (traces.length === 0) return { fullLog: null, model: null };
+  const fullLog = detail === 'states' ? extractEventLog(traces) : extractEnrichedEventLog(traces);
+  return { fullLog, model: buildProcessModel(applyFilters(fullLog, filters)) };
+}
+
+export const useMiningStore = create<MiningState>((set, get) => ({
+  traces: [],
+  detail: 'states',
+  filters: [],
+  fullLog: null,
+  model: null,
+  activityLevel: 1,
+  connectionLevel: 1,
+  kpi: 'frequency',
+  aggregation: 'median',
   timeUnit: 'minutes',
-  activityMetric: 'flow_through',
-  selectedActivity: null,
-  selectedEdge: null,
-  isAnimating: false,
-  animationSpeed: 1,
-  animationMode: 'individual',
+  selection: null,
 
-  setEventLog: (eventLog) => set({ eventLog }),
-  setDFG: (dfg) => set({ dfg }),
-  setVariants: (variants) => {
-    const ids = new Set(variants.map((v) => v.id));
-    set({ variants, selectedVariantIds: ids });
+  setTraces: (traces) =>
+    set({ traces, filters: [], selection: null, ...derive(traces, get().detail, []) }),
+
+  // Activities differ between detail levels, so filters and selection cannot carry over.
+  // The decomposed graph is large; open it on its happy path like Celonis does.
+  setDetail: (detail) =>
+    set({
+      detail,
+      filters: [],
+      selection: null,
+      activityLevel: detail === 'states' ? 1 : 0,
+      connectionLevel: detail === 'states' ? 1 : 0,
+      ...derive(get().traces, detail, []),
+    }),
+
+  addFilter: (filter) => {
+    const filters = [...get().filters, filter];
+    set({ filters, selection: null, ...derive(get().traces, get().detail, filters) });
   },
-  setHappyPath: (happyPath) => set({ happyPath }),
-  setVisibleNodes: (visibleNodes) => set({ visibleNodes }),
-  setVisibleEdges: (visibleEdges) => set({ visibleEdges }),
-
-  toggleNode: (activity) => {
-    const nodes = new Set(get().visibleNodes);
-    if (nodes.has(activity)) {
-      nodes.delete(activity);
-    } else {
-      nodes.add(activity);
-    }
-    set({ visibleNodes: nodes });
+  removeFilter: (index) => {
+    const filters = get().filters.filter((_, i) => i !== index);
+    set({ filters, selection: null, ...derive(get().traces, get().detail, filters) });
   },
+  clearFilters: () => set({ filters: [], selection: null, ...derive(get().traces, get().detail, []) }),
 
-  toggleEdge: (edgeKey) => {
-    const edges = new Set(get().visibleEdges);
-    if (edges.has(edgeKey)) {
-      edges.delete(edgeKey);
-    } else {
-      edges.add(edgeKey);
-    }
-    set({ visibleEdges: edges });
-  },
-
-  addAllNodes: () => {
-    const dfg = get().dfg;
-    if (!dfg) return;
-    const nodes = new Set(dfg.nodes.map((n) => n.activity));
-    const edges = new Set(dfg.edges.map((e) => `${e.source}->${e.target}`));
-    set({ visibleNodes: nodes, visibleEdges: edges });
-  },
-
-  setKpiType: (kpiType) => set({ kpiType }),
-  setAggregationMethod: (aggregationMethod) => set({ aggregationMethod }),
+  setActivityLevel: (activityLevel) => set({ activityLevel }),
+  setConnectionLevel: (connectionLevel) => set({ connectionLevel }),
+  setKpi: (kpi) => set({ kpi }),
+  setAggregation: (aggregation) => set({ aggregation }),
   setTimeUnit: (timeUnit) => set({ timeUnit }),
-  setActivityMetric: (activityMetric) => set({ activityMetric }),
-  setSelectedActivity: (selectedActivity) => set({ selectedActivity }),
-  setSelectedEdge: (selectedEdge) => set({ selectedEdge }),
-  setSelectedVariantIds: (selectedVariantIds) => set({ selectedVariantIds }),
-  setSelectedCaseIds: (selectedCaseIds) => set({ selectedCaseIds }),
-
-  toggleVariant: (variantId) => {
-    const ids = new Set(get().selectedVariantIds);
-    if (ids.has(variantId)) {
-      ids.delete(variantId);
-    } else {
-      ids.add(variantId);
-    }
-    set({ selectedVariantIds: ids });
-  },
-
-  setIsAnimating: (isAnimating) => set({ isAnimating }),
-  setAnimationSpeed: (animationSpeed) => set({ animationSpeed }),
-  setAnimationMode: (animationMode) => set({ animationMode }),
+  select: (selection) => set({ selection }),
 }));

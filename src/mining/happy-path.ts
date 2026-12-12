@@ -1,111 +1,61 @@
 /**
- * Happy path algorithm.
- * Finds the most frequent variant connecting the most frequent
- * start and end activities.
+ * Happy path: the most frequent variant that connects the most frequent
+ * start activity to the most frequent end activity (Celonis' definition).
  */
-import type { EventLog, Variant } from './types';
-import { extractVariants } from './variants';
-import { PROCESS_START, PROCESS_END } from './dfg';
+import { PROCESS_START, PROCESS_END } from './activities';
+import { edgeKey, type Variant } from './types';
 
 export interface HappyPath {
   activities: string[];
-  caseIds: string[];
   frequency: number;
   percentage: number;
 }
 
-export function computeHappyPath(eventLog: EventLog): HappyPath | null {
-  if (eventLog.cases.length === 0) return null;
+/** `variants` must be sorted by frequency descending (as `extractVariants` returns). */
+export function computeHappyPath(variants: Variant[]): HappyPath | null {
+  const nonEmpty = variants.filter((v) => v.activities.length > 0);
+  if (nonEmpty.length === 0) return null;
 
-  // Find most frequent start and end activities
   const startCounts = new Map<string, number>();
   const endCounts = new Map<string, number>();
-
-  for (const caseData of eventLog.cases) {
-    if (caseData.events.length === 0) continue;
-    const firstActivity = caseData.events[0].activity;
-    const lastActivity = caseData.events[caseData.events.length - 1].activity;
-    startCounts.set(firstActivity, (startCounts.get(firstActivity) ?? 0) + 1);
-    endCounts.set(lastActivity, (endCounts.get(lastActivity) ?? 0) + 1);
+  for (const v of nonEmpty) {
+    const first = v.activities[0];
+    const last = v.activities[v.activities.length - 1];
+    startCounts.set(first, (startCounts.get(first) ?? 0) + v.frequency);
+    endCounts.set(last, (endCounts.get(last) ?? 0) + v.frequency);
   }
+  const start = argMax(startCounts);
+  const end = argMax(endCounts);
 
-  const mostFrequentStart = getMaxEntry(startCounts);
-  const mostFrequentEnd = getMaxEntry(endCounts);
+  const best =
+    nonEmpty.find(
+      (v) => v.activities[0] === start && v.activities[v.activities.length - 1] === end,
+    ) ?? nonEmpty[0];
 
-  if (!mostFrequentStart || !mostFrequentEnd) return null;
-
-  // Find the most frequent variant that starts with mostFrequentStart
-  // and ends with mostFrequentEnd
-  const variants = extractVariants(eventLog);
-
-  const matchingVariants = variants.filter((v) => {
-    if (v.activities.length === 0) return false;
-    return (
-      v.activities[0] === mostFrequentStart &&
-      v.activities[v.activities.length - 1] === mostFrequentEnd
-    );
-  });
-
-  if (matchingVariants.length === 0) {
-    // Fall back to the most frequent variant overall
-    return variants.length > 0
-      ? {
-          activities: variants[0].activities,
-          caseIds: variants[0].caseIds,
-          frequency: variants[0].frequency,
-          percentage: variants[0].percentage,
-        }
-      : null;
-  }
-
-  // Pick the most frequent matching variant
-  const best = matchingVariants[0]; // Already sorted by frequency
-  return {
-    activities: best.activities,
-    caseIds: best.caseIds,
-    frequency: best.frequency,
-    percentage: best.percentage,
-  };
+  return { activities: best.activities, frequency: best.frequency, percentage: best.percentage };
 }
 
-function getMaxEntry(map: Map<string, number>): string | null {
-  let maxKey: string | null = null;
-  let maxVal = -1;
-  for (const [key, val] of map) {
-    if (val > maxVal) {
-      maxVal = val;
-      maxKey = key;
+function argMax(counts: Map<string, number>): string | null {
+  let best: string | null = null;
+  let bestCount = -1;
+  for (const [key, count] of counts) {
+    if (count > bestCount) {
+      best = key;
+      bestCount = count;
     }
   }
-  return maxKey;
+  return best;
 }
 
-/**
- * Get set of activities and edges in the happy path for filtering the DFG.
- */
+/** Activities and edge keys on the happy path, including the start/end terminals. */
 export function getHappyPathElements(happyPath: HappyPath): {
   activities: Set<string>;
   edges: Set<string>;
 } {
-  const activities = new Set<string>();
+  const sequence = [PROCESS_START, ...happyPath.activities, PROCESS_END];
   const edges = new Set<string>();
-
-  activities.add(PROCESS_START);
-  activities.add(PROCESS_END);
-
-  for (const activity of happyPath.activities) {
-    activities.add(activity);
+  for (let i = 0; i < sequence.length - 1; i++) {
+    edges.add(edgeKey(sequence[i], sequence[i + 1]));
   }
-
-  if (happyPath.activities.length > 0) {
-    edges.add(`${PROCESS_START}->${happyPath.activities[0]}`);
-    edges.add(
-      `${happyPath.activities[happyPath.activities.length - 1]}->${PROCESS_END}`,
-    );
-    for (let i = 0; i < happyPath.activities.length - 1; i++) {
-      edges.add(`${happyPath.activities[i]}->${happyPath.activities[i + 1]}`);
-    }
-  }
-
-  return { activities, edges };
+  return { activities: new Set(sequence), edges };
 }

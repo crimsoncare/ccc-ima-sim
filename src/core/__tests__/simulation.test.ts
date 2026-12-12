@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { setRandomSeed, resetRandom } from '../math';
+import { setRandomSeed } from '../math';
 import { Simulation } from '../simulation';
 import { Scheduler } from '../scheduler';
-import { Actor, StateCodes } from '../actor';
+import { StateCodes } from '../actor';
 import exampleParams from '../../../example.json';
 import type { SimulationParams } from '../simulation';
 

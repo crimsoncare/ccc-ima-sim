@@ -1,80 +1,63 @@
 /**
- * Transform simulation actor timelines into a standard process mining event log.
+ * Event log built directly from the simulator's patient states.
+ *
+ * Every activity here is a state the simulation actually tracks, so every
+ * count and duration is a simulation output.
  */
-import type { Actor } from '@/core/actor';
-import { StateCodes, StateLabels } from '@/core/actor';
-import type { Simulation } from '@/core/simulation';
-import type { ProcessEvent, Case, EventLog } from './types';
+import { StateCodes } from '@/core/actor';
+import type { Case, EventLog, PatientTrace, ProcessEvent } from './types';
 
-// Map state codes to human-readable activity names
 const ACTIVITY_NAMES: Record<number, string> = {
-  [StateCodes.PATIENT_CHECKING_IN]: 'Check In',
-  [StateCodes.PATIENT_WAITING_FOR_PREFERRED_CLINICAL_TEAM]: 'Wait for Preferred CT',
-  [StateCodes.PATIENT_WAITING_FOR_ANY_CLINICAL_TEAM]: 'Wait for Clinical Team',
-  [StateCodes.PATIENT_CLINICAL_TEAM_MEETING]: 'Clinical Team Meeting',
-  [StateCodes.PATIENT_WAITING_FOR_ATTENDING]: 'Wait for Attending',
-  [StateCodes.PATIENT_ATTENDING_MEETING]: 'Attending Meeting',
-  [StateCodes.PATIENT_CHECKING_OUT]: 'Check Out',
+  [StateCodes.PATIENT_CHECKING_IN]: 'Check in',
+  [StateCodes.PATIENT_WAITING_FOR_PREFERRED_CLINICAL_TEAM]: 'Wait for preferred team',
+  [StateCodes.PATIENT_WAITING_FOR_ANY_CLINICAL_TEAM]: 'Wait for any team',
+  [StateCodes.PATIENT_CLINICAL_TEAM_MEETING]: 'Clinical team meeting',
+  [StateCodes.PATIENT_WAITING_FOR_ATTENDING]: 'Wait for attending',
+  [StateCodes.PATIENT_ATTENDING_MEETING]: 'Attending meeting',
+  [StateCodes.PATIENT_CHECKING_OUT]: 'Check out',
 };
 
-// States that represent actual activities (not waiting/idle)
-const ACTIVITY_STATES = new Set([
-  StateCodes.PATIENT_CHECKING_IN,
-  StateCodes.PATIENT_CLINICAL_TEAM_MEETING,
-  StateCodes.PATIENT_ATTENDING_MEETING,
-  StateCodes.PATIENT_CHECKING_OUT,
+const WAITING_STATES = new Set<number>([
+  StateCodes.PATIENT_WAITING_FOR_PREFERRED_CLINICAL_TEAM,
+  StateCodes.PATIENT_WAITING_FOR_ANY_CLINICAL_TEAM,
+  StateCodes.PATIENT_WAITING_FOR_ATTENDING,
 ]);
 
-// All patient states excluding before-arrival and finished
-const ALL_PATIENT_STATES = new Set(Object.keys(ACTIVITY_NAMES).map(Number));
+/** Waits shorter than this (minutes) are scheduling artefacts, not waits. */
+export const MIN_WAIT = 1e-6;
 
 export interface EventLogOptions {
   includeWaitingStates?: boolean;
 }
 
-export function getActivityName(stateCode: number): string {
-  return ACTIVITY_NAMES[stateCode] ?? StateLabels[stateCode] ?? `State ${stateCode}`;
+export function extractEventLog(
+  patients: PatientTrace[],
+  { includeWaitingStates = true }: EventLogOptions = {},
+): EventLog {
+  const cases: Case[] = patients.map((patient) => {
+    const events: ProcessEvent[] = [];
+    for (const state of patient.timeline) {
+      const activity = ACTIVITY_NAMES[state.stateCode];
+      if (!activity || state.end === null) continue;
+      if (!includeWaitingStates && WAITING_STATES.has(state.stateCode)) continue;
+      // A zero-length wait means the patient never actually waited.
+      if (WAITING_STATES.has(state.stateCode) && state.end - state.start < MIN_WAIT) continue;
+      events.push({ caseId: patient.id, activity, timestamp: state.start });
+    }
+    return toCase(patient.id, events);
+  });
+  return { cases };
 }
 
-export function extractEventLog(
-  sim: { actors: Actor[]; time: number },
-  options: EventLogOptions = {},
-): EventLog {
-  const { includeWaitingStates = true } = options;
-  const allowedStates = includeWaitingStates ? ALL_PATIENT_STATES : ACTIVITY_STATES;
+export function toCase(id: string, events: ProcessEvent[]): Case {
+  return { id, events, variant: events.map((e) => e.activity).join(' > ') };
+}
 
-  const events: ProcessEvent[] = [];
-  const cases: Case[] = [];
-
-  const patients = sim.actors.filter((a) => a.type === 'Patient');
-
-  for (const patient of patients) {
-    const caseEvents: ProcessEvent[] = [];
-
-    for (const event of patient.timeline) {
-      if (!allowedStates.has(event.stateCode)) continue;
-      if (event.end === null) continue;
-
-      const processEvent: ProcessEvent = {
-        caseId: patient.id,
-        activity: getActivityName(event.stateCode),
-        timestamp: event.start,
-        stateCode: event.stateCode,
-      };
-      caseEvents.push(processEvent);
-      events.push(processEvent);
-    }
-
-    const variant = caseEvents.map((e) => e.activity).join(' -> ');
-    cases.push({
-      id: patient.id,
-      events: caseEvents,
-      variant,
-    });
-  }
-
-  // Sort events by timestamp
-  events.sort((a, b) => a.timestamp - b.timestamp);
-
-  return { events, cases };
+/** Pick the patients out of a finished simulation. */
+export function patientTraces(
+  actors: { type: string; id: string; caseType?: string; timeline: PatientTrace['timeline'] }[],
+): PatientTrace[] {
+  return actors
+    .filter((a) => a.type === 'Patient')
+    .map((a) => ({ id: a.id, caseType: a.caseType ?? 'uc', timeline: a.timeline }));
 }

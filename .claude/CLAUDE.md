@@ -1,86 +1,73 @@
-# CCC-IMA-SIM: Clinical Workflow Process Mining Explorer
+# CCC-IMA-SIM: clinic flow simulator + process-mining explorer
 
-## Project Overview
-Clinical workflow discrete event simulator migrated from vanilla ES5 JS to TypeScript/Vite/React.
-Adding Celonis-style process mining visualization (Process Explorer, Variant Explorer, Throughput Time, Activity Search, Animation).
+## What this is
+A discrete-event simulator of a student-run clinic session (patients, clinical
+teams, attendings), ported from ~1,400 lines of ES5 (kept in `legacy/` for
+reference), plus a Celonis-style explorer that mines the simulated visits.
 
-**Original**: ~1,400 lines vanilla ES5 JS with Plotly.js CDN, no build system, no tests.
-**Current branch**: `claude/process-mining-explorer-BbJim` (PR #1)
-
-## Tech Stack
-- **Build**: Vite 8 + pnpm + TypeScript 6
-- **UI**: React 19 + TanStack Router + Tailwind CSS 4
-- **Graph**: React Flow v12 (@xyflow/react) + ELK.js (hierarchical layout)
-- **Charts**: Recharts (histograms, bar charts)
-- **State**: Zustand
-- **Testing**: Vitest + React Testing Library + jsdom
-- **CI**: GitHub Actions (test + build + deploy to Pages)
+The question the app answers: does adding clinical teams help the clinic run
+on time? Every figure and sentence in the UI is computed from simulation runs.
 
 ## Commands
 ```bash
-pnpm install          # Install deps
-pnpm dev              # Dev server
-pnpm test             # Run tests (vitest)
-pnpm run build        # TypeScript compile + Vite build
-pnpm preview          # Preview production build
+pnpm install
+pnpm dev          # dev server
+pnpm test         # vitest
+pnpm typecheck    # tsc --noEmit (unused locals/params are errors)
+pnpm run build    # typecheck + vite build
+pnpm preview      # serve dist/ at /ccc-ima-sim/
 ```
 
-## Architecture
+## Stack
+Vite 8, TypeScript 6, React 19, TanStack Router (code-based routes, Analysis
+and Simulation lazy-loaded), Zustand, Tailwind 4, ELK.js (layout only, loaded
+on demand), Vitest. Charts and the process graph are hand-written SVG; there
+is no charting or graph-rendering dependency.
 
-### Core Simulation (`src/core/`)
-Ported from legacy ES5 (`legacy/js/`). Uses seedable PRNG (mulberry32) for deterministic runs.
-- `math.ts` — rbeta/rgamma distributions, statistics (mean, variance, percentiles)
-- `actor.ts` — Patient/ClinicalTeam/Attending state machines with timeline recording
-- `simulation.ts` — DES engine (step-based, min-timeRemaining advancement)
-- `scheduler.ts` — 5-phase patient-provider matching algorithm
+## Layout
+- `src/core/` — the simulator (ported; behaviour pinned by `golden-sample.test.ts`).
+  `params.ts#withClinicalTeams` builds staffing scenarios. **The scheduler reads
+  `params.actors.*`, not the `num*` counters** — changing only `numClinicalTeams`
+  changes nothing.
+- `src/workers/` — `monte-carlo.ts` (pure, tested), `simulation-worker.ts`
+  (entry), `client.ts` (promise API, request ids).
+- `src/analysis/findings.ts` — scenario summaries, comparison deltas. The
+  dashboard prose is generated from these; do not hard-code conclusions.
+- `src/mining/` — event logs, DFG, variants, happy path, case filters,
+  throughput, `graph-view.ts` (activity/connection sliders),
+  `activities.ts` (single source of truth for phases and colours).
+  - `event-log.ts` mines the states the simulator really tracks (default).
+  - `enriched-event-log.ts` is an **illustrative** decomposition: sub-activity
+    names, their share of each phase and optional steps are assumptions. It is
+    opt-in in the UI and must always be labelled as illustrative.
+- `src/components/graph/` — `layout.ts` (ELK), `geometry.ts` (paths, arrows,
+  label placement), `usePanZoom.ts`, `ProcessGraph.tsx` (presentational SVG).
+- `src/components/charts/` — `Histogram`, `IntervalChart`.
+- `src/components/analysis/` — panels of the Analysis workspace.
+- `src/routes/` — `index.tsx` (dashboard), `analysis.tsx`, `simulation.tsx`.
+- `src/store/` — `simulation-store.ts` (params, single session, baseline and
+  alternative Monte Carlo), `mining-store.ts` (traces → model, filters, view).
 
-### Process Mining (`src/mining/`)
-Transforms simulation output into process mining artifacts.
-- `event-log.ts` — Actor timelines → standard event log (cases with activity sequences)
-- `dfg.ts` — Directly-Follows Graph construction + frequency/throughput tracking
-- `variants.ts` — Variant extraction (unique activity sequences)
-- `happy-path.ts` — Most frequent variant connecting most frequent start/end activities
-- `throughput.ts` — Edge throughput time calculations with multiple aggregation methods
-- `activity-stats.ts` — Activity coverage metrics
-- `types.ts` — Shared process mining type definitions
+## Conventions
+- Times are minutes after the clinic opens (5 PM); format with `src/lib/format.ts`.
+- "Wait for attending" in the simulator spans from the end of the team meeting
+  to the start of the attending meeting, so it includes the team's
+  presentation to the attending. Say so wherever it is shown.
+- Zero-length waits are scheduling artefacts and are not logged as activities.
+- Phase colours are a validated categorical set (see `activities.ts`); reuse
+  them rather than introducing new hues.
 
-### UI Components (`src/components/`)
-- `process-graph/` — React Flow graph with custom ActivityNode, ProcessEdge, GraphControls
-- `variant-panel/` — VariantList + VariantHistogram
-- `throughput/` — ThroughputHistogram + ThroughputControls
-- `activity/` — ActivityCoverage + ActivityControls
-
-### State (`src/store/`)
-- `simulation-store.ts` — Simulation params, execution, results → feeds mining store
-- `mining-store.ts` — DFG, variants, visibility, KPI settings, animation state
-
-## Known Issues (remaining)
-
-### Medium Priority
-- **Animation not implemented**: Play/Stop button toggles state but no actual bubble animation or timeline scrubber.
-- **Delta comparison**: Legacy supported comparing two MC runs side by side. Not ported yet.
-- **No error boundaries**: ELK.js layout or chart failures could crash the app.
-- **2.3MB single chunk**: No code splitting, no lazy routes. Should add React.lazy for routes.
-- **Process animation (Celonis)**: Pink bubbles moving along edges not implemented.
-
-### Low Priority
-- No case selection dropdown on node click (flow through / don't flow through / start with / end with)
-- No variant histogram drag-select or throughput histogram click-drag
-- No list/graph view toggle for variants
-- Zustand state is in-memory only — lost on page reload
+## Not implemented
+- Process animation (cases moving along edges).
+- Drag-to-select on histograms.
+- Persisting state across reloads (everything is recomputed on load).
+- Mobile layout for the Analysis workspace (designed for ≥1100px).
 
 ## Deployment
-- **GitHub Pages**: Current CI deploys dist/ to Pages on push to main/master
-- **Vercel** (planned): Needs `base: '/'` in vite.config.ts, Vercel auto-detects Vite
-
-## Testing
-62 tests across 4 test files:
-- `golden-sample.test.ts` — Deterministic simulation output with seed=42
-- `math.test.ts` — PRNG, distributions, statistics
-- `simulation.test.ts` — Full simulation runs, state machines
-- `mining.test.ts` — Event log, DFG, variants, happy path, throughput, activity stats
+GitHub Actions (`.github/workflows/static.yml`): test → build → Pages on push
+to `master`/`main`. `vite.config.ts` uses base `/ccc-ima-sim/` (or `/` when
+`VERCEL` is set). CI copies `index.html` to `404.html` so deep links reload.
 
 ## Git
 - Never push without asking. Never amend. Never commit to main.
-- PR branch: `claude/process-mining-explorer-BbJim`
-- Legacy code preserved in `legacy/` directory
+- Working branch: `claude/process-mining-explorer-BbJim`.

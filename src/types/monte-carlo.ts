@@ -1,71 +1,62 @@
 /**
- * TypeScript interfaces for Monte Carlo simulation results.
- * Matches the structure produced by legacy/js/worker.js runMonteCarlo().
+ * Monte Carlo result types shared by the worker and the UI.
  */
 import type { Stats } from '@/core/math';
 import type { SimulationParams } from '@/core/simulation';
+import type { PatientTrace } from '@/mining/types';
 
 export interface MCPatientResult {
   id: string;
-  type: 'Patient';
   label: string;
   appointmentTime: number;
-  preferredAttending: string;
-  preferredClinicalTeam: string;
   caseType: string;
-  seenByPreferredAttending: number; // percentage (0-100)
-  seenByPreferredClinicalTeam: number; // percentage (0-100)
+  /** Percentage (0–100) of sessions in which the patient saw their preferred provider. */
+  seenByPreferredAttending: number;
+  seenByPreferredClinicalTeam: number;
   totalTimeInClinic: Stats;
   waitingForClinicalTeam: Stats;
   waitingForAttending: Stats;
-  timeInState: Record<string, Stats>;
 }
 
 export interface MCClinicalTeamResult {
   id: string;
-  type: 'ClinicalTeam';
   label: string;
   patientsSeen: Stats;
-  waitingForPatient: Stats | undefined;
+  waitingForPatient: Stats;
   waitingForAttending: Stats;
-  timeInState: Record<string, Stats>;
 }
 
 export interface MCAttendingResult {
   id: string;
-  type: 'Attending';
   label: string;
   patientsSeen: Stats;
-  waitingForClinicalTeam: Stats | undefined;
-  timeInState: Record<string, Stats>;
-}
-
-export interface MCWorstCase {
-  actors: {
-    id: string;
-    type: string;
-    timeline: { stateCode: number; start: number; end: number | null }[];
-    patientsSeen?: { id: string; clinicalTeam: { id: string }; attending: { id: string } }[];
-    clinicalTeam?: { id: string };
-    attending?: { id: string };
-  }[];
+  waitingForClinicalTeam: Stats;
 }
 
 export interface MonteCarloResults {
+  numSessions: number;
+  params: SimulationParams;
+  /** Clinic end time, minutes after opening, one sample per session. */
+  times: Stats;
   patients: MCPatientResult[];
   clinicalTeams: MCClinicalTeamResult[];
   attendings: MCAttendingResult[];
-  times: Stats;
-  params: SimulationParams;
-  worstCase: MCWorstCase;
+  /**
+   * Patient timelines from the first sessions of this run, with case ids made
+   * unique per session. This is the event data the process explorer mines.
+   */
+  traces: PatientTrace[];
+  traceSessions: number;
 }
 
-/** Messages sent TO the worker */
-export type WorkerRequest =
-  | { action: 'runSingle'; params: SimulationParams }
-  | { action: 'runMonteCarlo'; params: SimulationParams; numSamps: number };
+export interface WorkerRequest {
+  id: number;
+  params: SimulationParams;
+  numSessions: number;
+  /** How many sessions to keep patient traces for. */
+  traceSessions: number;
+}
 
-/** Messages sent FROM the worker */
 export type WorkerResponse =
-  | { action: 'runSingle'; sim: { actors: any[]; time: number } }
-  | { action: 'runMonteCarlo'; results: MonteCarloResults };
+  | { id: number; ok: true; results: MonteCarloResults }
+  | { id: number; ok: false; error: string };

@@ -1,212 +1,111 @@
 /**
- * Side-by-side comparison of two MC configurations.
- * Matches the SSFRC 2017 paper slides 13-15: 4 CTs vs 6 CTs.
+ * Baseline vs alternative staffing, on shared scales.
  */
-import {
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, ReferenceLine,
-} from 'recharts';
-import { Simulation } from '@/core/simulation';
+import { Histogram } from '@/components/charts/Histogram';
+import { IntervalChart } from '@/components/charts/IntervalChart';
+import type { Comparison, Delta } from '@/analysis/findings';
+import { formatDelta } from '@/analysis/findings';
+import { clockTime, duration, percent } from '@/lib/format';
+import { histogram } from '@/mining/throughput';
 import type { MonteCarloResults } from '@/types/monte-carlo';
-import type { Stats } from '@/core/math';
+import { ChartBlock, endTimeDomain } from './EvidenceCharts';
 
-function formatDuration(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = Math.round(minutes % 60);
-  return `${h}:${m.toString().padStart(2, '0')}`;
-}
+const BASE_COLOR = '#64748b';
+const ALT_COLOR = '#257de0';
 
-function buildHistogram(samples: ArrayLike<number>, min: number, max: number, nBins: number) {
-  const width = (max - min) / (nBins - 1);
-  const counts = new Array(nBins).fill(0);
-  const bins: number[] = [];
-  for (let i = 0; i < nBins; i++) bins.push(i * width + min);
-  for (let i = 0; i < samples.length; i++) {
-    const idx = Math.floor((samples[i] - min) / width);
-    if (idx >= 0 && idx < nBins) counts[idx]++;
-  }
-  return bins.map((bin, i) => ({ bin, count: counts[i] }));
-}
-
-function KPI({ label, baseline, comparison, unit, better }: {
-  label: string; baseline: string; comparison: string; unit?: string;
-  better: 'lower' | 'higher';
-}) {
+function DeltaTile({ label, delta, format }: { label: string; delta: Delta; format: (v: number) => string }) {
+  // For every metric here, lower is better.
+  const tone =
+    delta.direction === 'flat' ? 'text-slate-600' : delta.direction === 'lower' ? 'text-emerald-700' : 'text-red-700';
+  const word = delta.direction === 'flat' ? 'no real change' : delta.direction === 'lower' ? 'better' : 'worse';
   return (
-    <div className="text-center">
-      <div className="text-[10px] text-gray-400 uppercase tracking-wider mb-1">{label}</div>
-      <div className="flex items-center justify-center gap-3">
-        <span className="text-lg font-bold text-gray-700">{baseline}</span>
-        <span className="text-gray-300">vs</span>
-        <span className="text-lg font-bold text-blue-600">{comparison}</span>
-      </div>
-      {unit && <div className="text-[10px] text-gray-400">{unit}</div>}
-    </div>
-  );
-}
-
-function DualHistogram({ title, baseline, comparison, baseLabel, compLabel }: {
-  title: string;
-  baseline: Stats;
-  comparison: Stats;
-  baseLabel: string;
-  compLabel: string;
-}) {
-  const min = Math.min(baseline.pct05, comparison.pct05) - 10;
-  const max = Math.max(baseline.pct95, comparison.pct95) + 10;
-  const baseData = buildHistogram(baseline.samples, min, max, 80);
-  const compData = buildHistogram(comparison.samples, min, max, 80);
-
-  // Merge into one dataset
-  const merged = baseData.map((d, i) => ({
-    bin: d.bin,
-    base: d.count,
-    comp: compData[i]?.count ?? 0,
-  }));
-
-  return (
-    <div>
-      <h4 className="text-sm font-semibold text-gray-700 mb-2">{title}</h4>
-      <ResponsiveContainer width="100%" height={220}>
-        <AreaChart data={merged} margin={{ top: 5, right: 20, bottom: 5, left: 40 }}>
-          <CartesianGrid strokeDasharray="3 3" />
-          <XAxis
-            dataKey="bin"
-            tickFormatter={formatDuration}
-            tick={{ fontSize: 10 }}
-            type="number"
-            domain={[min + 10, max - 10]}
-          />
-          <YAxis tick={{ fontSize: 10 }} />
-          <Tooltip labelFormatter={(v) => formatDuration(v as number)} />
-          <Area
-            dataKey="base"
-            name={baseLabel}
-            stroke="#64748b"
-            fill="#94a3b8"
-            fillOpacity={0.4}
-            type="stepAfter"
-            isAnimationActive={false}
-          />
-          <Area
-            dataKey="comp"
-            name={compLabel}
-            stroke="#2563eb"
-            fill="#3b82f6"
-            fillOpacity={0.4}
-            type="stepAfter"
-            isAnimationActive={false}
-          />
-          <ReferenceLine x={baseline.mean} stroke="#64748b" strokeWidth={2} strokeDasharray="4 4" />
-          <ReferenceLine x={comparison.mean} stroke="#2563eb" strokeWidth={2} strokeDasharray="4 4" />
-        </AreaChart>
-      </ResponsiveContainer>
-      <div className="flex justify-center gap-6 text-[10px] text-gray-500 mt-1">
-        <span className="flex items-center gap-1"><span className="w-3 h-0.5 bg-gray-400 inline-block" /> {baseLabel} (mean: {formatDuration(baseline.mean)})</span>
-        <span className="flex items-center gap-1"><span className="w-3 h-0.5 bg-blue-500 inline-block" /> {compLabel} (mean: {formatDuration(comparison.mean)})</span>
+    <div className="rounded-lg border border-slate-200 p-4">
+      <div className="text-xs text-slate-500">{label}</div>
+      <div className="mt-1 text-2xl font-semibold tabular-nums text-slate-900">{format(delta.alt)}</div>
+      <div className="text-xs tabular-nums text-slate-500">was {format(delta.base)}</div>
+      <div className={`mt-1 text-xs font-medium tabular-nums ${tone}`}>
+        {formatDelta(delta.diff)} · {word}
       </div>
     </div>
   );
 }
 
-function DualConfidenceBand({ title, baseLabel, compLabel, baseStats, compStats }: {
-  title: string;
-  baseLabel: string;
-  compLabel: string;
-  baseStats: (Stats | undefined)[];
-  compStats: (Stats | undefined)[];
-}) {
-  const labels = baseStats.map((_, i) => `PT${i + 1}`);
-  const data = labels.map((label, i) => {
-    const b = baseStats[i];
-    const c = compStats[i];
-    return {
-      label,
-      baseMed: b?.pct50 ?? 0, base25: b?.pct25 ?? 0, base75: b?.pct75 ?? 0,
-      compMed: c?.pct50 ?? 0, comp25: c?.pct25 ?? 0, comp75: c?.pct75 ?? 0,
-    };
-  });
-
-  return (
-    <div>
-      <h4 className="text-sm font-semibold text-gray-700 mb-2">{title}</h4>
-      <ResponsiveContainer width="100%" height={220}>
-        <AreaChart data={data} margin={{ top: 5, right: 20, bottom: 5, left: 40 }}>
-          <CartesianGrid strokeDasharray="3 3" />
-          <XAxis dataKey="label" tick={{ fontSize: 10 }} />
-          <YAxis tickFormatter={formatDuration} tick={{ fontSize: 10 }} domain={[0, 'auto']} />
-          <Tooltip formatter={(v) => formatDuration(v as number)} />
-          {/* Baseline band */}
-          <Area dataKey="base75" stroke="none" fill="#94a3b8" fillOpacity={0.25} isAnimationActive={false} />
-          <Area dataKey="base25" stroke="none" fill="#f8f9fa" fillOpacity={1} isAnimationActive={false} />
-          <Area dataKey="baseMed" stroke="#64748b" strokeWidth={2.5} fill="none" isAnimationActive={false} />
-          {/* Comparison band */}
-          <Area dataKey="comp75" stroke="none" fill="#3b82f6" fillOpacity={0.2} isAnimationActive={false} />
-          <Area dataKey="comp25" stroke="none" fill="#f8f9fa" fillOpacity={1} isAnimationActive={false} />
-          <Area dataKey="compMed" stroke="#2563eb" strokeWidth={2.5} fill="none" isAnimationActive={false} />
-        </AreaChart>
-      </ResponsiveContainer>
-      <div className="flex justify-center gap-6 text-[10px] text-gray-500 mt-1">
-        <span className="flex items-center gap-1"><span className="w-3 h-0.5 bg-gray-400 inline-block" /> {baseLabel}</span>
-        <span className="flex items-center gap-1"><span className="w-3 h-0.5 bg-blue-500 inline-block" /> {compLabel}</span>
-      </div>
-    </div>
-  );
-}
-
-export function ComparisonCharts({ baseline, comparison, baseLabel, compLabel }: {
+export function ComparisonCharts({
+  comparison,
+  baseline,
+  alternative,
+}: {
+  comparison: Comparison;
   baseline: MonteCarloResults;
-  comparison: MonteCarloResults;
-  baseLabel: string;
-  compLabel: string;
+  alternative: MonteCarloResults;
 }) {
-  // Summary KPIs
-  const baseEndTime = formatDuration(baseline.times.pct50);
-  const compEndTime = formatDuration(comparison.times.pct50);
-  const baseWaitCT = baseline.patients.reduce((s, p) => s + (p.waitingForClinicalTeam?.mean ?? 0), 0) / baseline.patients.length;
-  const compWaitCT = comparison.patients.reduce((s, p) => s + (p.waitingForClinicalTeam?.mean ?? 0), 0) / comparison.patients.length;
-  const baseWaitAtt = baseline.patients.reduce((s, p) => s + (p.waitingForAttending?.mean ?? 0), 0) / baseline.patients.length;
-  const compWaitAtt = comparison.patients.reduce((s, p) => s + (p.waitingForAttending?.mean ?? 0), 0) / comparison.patients.length;
+  const baseName = `${comparison.base.numClinicalTeams} teams`;
+  const altName = `${comparison.alt.numClinicalTeams} teams`;
+  const series = [
+    { name: baseName, color: BASE_COLOR },
+    { name: altName, color: ALT_COLOR },
+  ];
+
+  const domain = endTimeDomain(baseline, alternative);
+  const baseBins = histogram(baseline.times.samples, 40, domain);
+  const altBins = histogram(alternative.times.samples, 40, domain);
+  const yMax = Math.max(...baseBins.map((b) => b.count), ...altBins.map((b) => b.count));
+  const target = baseline.params.targetTime;
+
+  const rows = (
+    pick: (p: MonteCarloResults['patients'][number]) => MonteCarloResults['patients'][number]['totalTimeInClinic'],
+  ) => baseline.patients.map((p, i) => ({ label: p.label, stats: [pick(p), pick(alternative.patients[i])] }));
 
   return (
-    <div className="space-y-6">
-      {/* KPI comparison row */}
-      <div className="grid grid-cols-3 gap-4 bg-gray-50 rounded-lg p-4 border border-gray-100">
-        <KPI label="Median Clinic End" baseline={baseEndTime} comparison={compEndTime} better="lower" />
-        <KPI label="Avg Wait for CT" baseline={`${baseWaitCT.toFixed(0)}m`} comparison={`${compWaitCT.toFixed(0)}m`} unit="minutes" better="lower" />
-        <KPI label="Avg Wait for Attending" baseline={`${baseWaitAtt.toFixed(0)}m`} comparison={`${compWaitAtt.toFixed(0)}m`} unit="minutes" better="lower" />
+    <div className="space-y-8">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <DeltaTile label="Median clinic end" delta={comparison.clinicEnd} format={clockTime} />
+        <DeltaTile label="Mean wait for a team" delta={comparison.waitForTeam} format={duration} />
+        <DeltaTile label="Mean wait for an attending" delta={comparison.waitForAttending} format={duration} />
+        <DeltaTile label="Mean time in clinic" delta={comparison.timeInClinic} format={duration} />
       </div>
 
-      {/* Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <DualHistogram
-          title="Clinic End Time Distribution"
-          baseline={baseline.times}
-          comparison={comparison.times}
-          baseLabel={baseLabel}
-          compLabel={compLabel}
-        />
-        <DualConfidenceBand
-          title="Patient Waiting for Clinical Team"
-          baseLabel={baseLabel}
-          compLabel={compLabel}
-          baseStats={baseline.patients.map(p => p.waitingForClinicalTeam)}
-          compStats={comparison.patients.map(p => p.waitingForClinicalTeam)}
-        />
-        <DualConfidenceBand
-          title="Patient Waiting for Attending"
-          baseLabel={baseLabel}
-          compLabel={compLabel}
-          baseStats={baseline.patients.map(p => p.timeInState['PATIENT_WAITING_FOR_ATTENDING'])}
-          compStats={comparison.patients.map(p => p.timeInState['PATIENT_WAITING_FOR_ATTENDING'])}
-        />
-        <DualConfidenceBand
-          title="Patient Total Time in Clinic"
-          baseLabel={baseLabel}
-          compLabel={compLabel}
-          baseStats={baseline.patients.map(p => p.totalTimeInClinic)}
-          compStats={comparison.patients.map(p => p.totalTimeInClinic)}
-        />
+      <div className="grid grid-cols-1 gap-x-10 gap-y-8 lg:grid-cols-2">
+        {[
+          { name: baseName, bins: baseBins, run: baseline, color: BASE_COLOR, over: comparison.base.overrunShare },
+          { name: altName, bins: altBins, run: alternative, color: ALT_COLOR, over: comparison.alt.overrunShare },
+        ].map((s) => (
+          <ChartBlock
+            key={s.name}
+            title={`When the clinic ends · ${s.name}`}
+            note={`${percent(s.over)} of sessions end after target · same axes for both`}
+          >
+            <Histogram
+              bins={s.bins}
+              yMax={yMax}
+              height={170}
+              color={s.color}
+              formatX={clockTime}
+              unit="sessions"
+              markers={[
+                { x: target, label: 'Target', dashed: true },
+                { x: s.run.times.pct50, label: `Median ${clockTime(s.run.times.pct50)}` },
+              ]}
+              ariaLabel={`Clinic end time with ${s.name}`}
+            />
+          </ChartBlock>
+        ))}
+        <ChartBlock title="Patient wait for a clinical team">
+          <IntervalChart
+            rows={rows((p) => p.waitingForClinicalTeam)}
+            series={series}
+            format={duration}
+            ariaLabel="Wait for a clinical team by staffing level"
+          />
+        </ChartBlock>
+        <ChartBlock title="Patient wait for an attending" note="Includes the team’s presentation to the attending">
+          <IntervalChart
+            rows={rows((p) => p.waitingForAttending)}
+            series={series}
+            format={duration}
+            ariaLabel="Wait for an attending by staffing level"
+          />
+        </ChartBlock>
       </div>
     </div>
   );

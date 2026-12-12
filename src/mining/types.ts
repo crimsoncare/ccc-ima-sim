@@ -2,26 +2,34 @@
  * Process mining data types.
  */
 
+/** The slice of a simulated patient that event-log extraction needs. */
+export interface PatientTrace {
+  id: string;
+  caseType: string;
+  timeline: { stateCode: number; start: number; end: number | null }[];
+}
+
 export interface ProcessEvent {
   caseId: string;
   activity: string;
+  /** Minutes since clinic open at which the activity started. */
   timestamp: number;
-  stateCode: number;
 }
 
 export interface Case {
   id: string;
   events: ProcessEvent[];
-  variant: string; // Activity sequence as string key
+  /** Activity sequence joined into a key; equal keys mean equal variants. */
+  variant: string;
 }
 
 export interface EventLog {
-  events: ProcessEvent[];
   cases: Case[];
 }
 
 export interface DFGNode {
   activity: string;
+  /** Number of events (an activity repeated within a case counts each time). */
   frequency: number;
 }
 
@@ -29,6 +37,7 @@ export interface DFGEdge {
   source: string;
   target: string;
   frequency: number;
+  /** Start-to-start time between the two activities, one entry per traversal. */
   throughputTimes: number[];
 }
 
@@ -46,6 +55,10 @@ export interface Variant {
 }
 
 export type AggregationMethod = 'median' | 'mean' | 'trimmed_mean' | 'max' | 'min';
-export type TimeUnit = 'days' | 'hours' | 'minutes' | 'seconds';
+export type TimeUnit = 'hours' | 'minutes' | 'seconds';
 export type ActivityMetric = 'flow_through' | 'not_flow_through' | 'start_with' | 'end_with';
-export type KpiType = 'frequency' | 'throughput_time' | 'case_count';
+export type KpiType = 'frequency' | 'throughput_time';
+
+export function edgeKey(source: string, target: string): string {
+  return `${source}→${target}`;
+}
