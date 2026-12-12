@@ -1,68 +1,61 @@
 import { useState, useMemo, useCallback } from 'react';
-import { Actor, StateCodes, StateLabels } from '@/core/actor';
-import { Simulation } from '@/core/simulation';
+import { type Actor, StateCodes } from '@/core/actor';
+import { clockTime } from '@/lib/format';
 
-// Color map keyed by state code — matches legacy CSS exactly
+// Fills follow the process phases (see mining/activities.ts): meetings are
+// solid in their phase colour, waits are outlined so they read as gaps.
+const MEETING = { team: '#257de0', handoff: '#00b894', attending: '#6a4ce2' };
+const NEUTRAL = { bg: '#cbd5e1', color: '#334155' };
+const WAIT = { bg: '#fff4ec', color: '#b45309', border: 'inset 0 0 0 1.5px #f47230' };
+const HIDDEN = { bg: 'transparent', color: 'transparent' };
+
 const STATE_COLORS: Record<number, { bg: string; color: string; border?: string }> = {
-  // Patient states
-  [StateCodes.PATIENT_BEFORE_ARRIVAL]: { bg: 'transparent', color: 'transparent' },
-  [StateCodes.PATIENT_CHECKING_IN]: { bg: 'rgba(127,127,127,0.4)', color: 'rgba(0,0,0,0.5)' },
-  [StateCodes.PATIENT_WAITING_FOR_PREFERRED_CLINICAL_TEAM]: {
-    bg: 'rgba(224,192,0,0.1)', color: 'rgba(224,192,0,0.5)',
-    border: 'inset 0 0 0 1px rgba(224,192,0,0.6)',
-  },
-  [StateCodes.PATIENT_WAITING_FOR_ANY_CLINICAL_TEAM]: {
-    bg: 'rgba(255,0,0,0.1)', color: 'rgba(255,0,0,0.5)',
-    border: 'inset 0 0 0 1px rgba(255,0,0,0.6)',
-  },
-  [StateCodes.PATIENT_CLINICAL_TEAM_MEETING]: { bg: 'rgb(51,153,102)', color: 'rgba(255,255,255,0.5)' },
-  [StateCodes.PATIENT_WAITING_FOR_ATTENDING]: {
-    bg: 'rgba(255,96,0,0.1)', color: 'rgba(255,96,0,0.5)',
-    border: 'inset 0 0 0 1px rgba(255,96,0,0.6)',
-  },
-  [StateCodes.PATIENT_ATTENDING_MEETING]: { bg: 'rgb(51,102,160)', color: 'rgba(255,255,255,0.5)' },
-  [StateCodes.PATIENT_CHECKING_OUT]: { bg: 'rgba(127,127,127,0.4)', color: 'rgba(0,0,0,0.5)' },
-  [StateCodes.PATIENT_FINISHED]: { bg: 'transparent', color: 'transparent' },
-  // ClinicalTeam states
-  [StateCodes.CLINICAL_TEAM_GROUP_HUDDLE]: { bg: 'rgba(127,127,127,0.4)', color: 'rgba(0,0,0,0.5)' },
-  [StateCodes.CLINICAL_TEAM_WAITING_FOR_PATIENT]: {
-    bg: 'rgba(255,96,0,0.1)', color: 'rgba(255,96,0,0.5)',
-    border: 'inset 0 0 0 1px rgba(255,96,0,0.6)',
-  },
-  [StateCodes.CLINICAL_TEAM_WAITING_FOR_PREFERRED_ATTENDING]: {
-    bg: 'rgba(224,192,0,0.1)', color: 'rgba(224,192,0,0.5)',
-    border: 'inset 0 0 0 1px rgba(224,192,0,0.6)',
-  },
-  [StateCodes.CLINICAL_TEAM_WAITING_FOR_ANY_ATTENDING]: {
-    bg: 'rgba(255,0,0,0.1)', color: 'rgba(255,0,0,0.5)',
-    border: 'inset 0 0 0 1px rgba(255,0,0,0.6)',
-  },
-  [StateCodes.CLINICAL_TEAM_ATTENDING_MEETING]: { bg: 'rgb(51,125,135)', color: 'rgba(255,255,255,0.5)' },
-  [StateCodes.CLINICAL_TEAM_WAITING_FOR_PATIENT_ATTENDING_MEETING]: {
-    bg: 'rgba(255,96,0,0.1)', color: 'rgba(255,96,0,0.5)',
-    border: 'inset 0 0 0 1px rgba(255,96,0,0.6)',
-  },
-  // Attending states
-  [StateCodes.ATTENDING_WAITING_FOR_FIRST_CLINICAL_TEAM]: { bg: 'transparent', color: 'transparent' },
-  [StateCodes.ATTENDING_WAITING_FOR_CLINICAL_TEAM]: {
-    bg: 'rgba(255,96,0,0.1)', color: 'rgba(255,96,0,0.5)',
-    border: 'inset 0 0 0 1px rgba(255,96,0,0.6)',
-  },
-  [StateCodes.ATTENDING_WAITING_FOR_PATIENT_ATTENDING_MEETING]: {
-    bg: 'rgba(255,96,0,0.1)', color: 'rgba(255,96,0,0.5)',
-    border: 'inset 0 0 0 1px rgba(255,96,0,0.6)',
-  },
+  [StateCodes.PATIENT_BEFORE_ARRIVAL]: HIDDEN,
+  [StateCodes.PATIENT_CHECKING_IN]: NEUTRAL,
+  [StateCodes.PATIENT_WAITING_FOR_PREFERRED_CLINICAL_TEAM]: WAIT,
+  [StateCodes.PATIENT_WAITING_FOR_ANY_CLINICAL_TEAM]: WAIT,
+  [StateCodes.PATIENT_CLINICAL_TEAM_MEETING]: { bg: MEETING.team, color: '#fff' },
+  [StateCodes.PATIENT_WAITING_FOR_ATTENDING]: WAIT,
+  [StateCodes.PATIENT_ATTENDING_MEETING]: { bg: MEETING.attending, color: '#fff' },
+  [StateCodes.PATIENT_CHECKING_OUT]: NEUTRAL,
+  [StateCodes.PATIENT_FINISHED]: HIDDEN,
+  [StateCodes.CLINICAL_TEAM_GROUP_HUDDLE]: NEUTRAL,
+  [StateCodes.CLINICAL_TEAM_WAITING_FOR_PATIENT]: WAIT,
+  [StateCodes.CLINICAL_TEAM_WAITING_FOR_PREFERRED_ATTENDING]: WAIT,
+  [StateCodes.CLINICAL_TEAM_WAITING_FOR_ANY_ATTENDING]: WAIT,
+  [StateCodes.CLINICAL_TEAM_ATTENDING_MEETING]: { bg: MEETING.handoff, color: '#fff' },
+  [StateCodes.CLINICAL_TEAM_WAITING_FOR_PATIENT_ATTENDING_MEETING]: WAIT,
+  [StateCodes.ATTENDING_WAITING_FOR_FIRST_CLINICAL_TEAM]: HIDDEN,
+  [StateCodes.ATTENDING_WAITING_FOR_CLINICAL_TEAM]: WAIT,
+  [StateCodes.ATTENDING_WAITING_FOR_PATIENT_ATTENDING_MEETING]: WAIT,
 };
 
-const SCALE = 5; // px per minute, matching legacy
-const TOTAL_TICKS = 13; // 0 to 180 min in 15-min increments
+const STATE_NAMES: Record<number, string> = {
+  [StateCodes.PATIENT_CHECKING_IN]: 'Checking in',
+  [StateCodes.PATIENT_WAITING_FOR_PREFERRED_CLINICAL_TEAM]: 'Waiting for preferred clinical team',
+  [StateCodes.PATIENT_WAITING_FOR_ANY_CLINICAL_TEAM]: 'Waiting for any clinical team',
+  [StateCodes.PATIENT_CLINICAL_TEAM_MEETING]: 'Patient with clinical team',
+  [StateCodes.PATIENT_WAITING_FOR_ATTENDING]: 'Waiting for attending',
+  [StateCodes.PATIENT_ATTENDING_MEETING]: 'Patient with attending and team',
+  [StateCodes.PATIENT_CHECKING_OUT]: 'Checking out',
+  [StateCodes.CLINICAL_TEAM_GROUP_HUDDLE]: 'Group huddle',
+  [StateCodes.CLINICAL_TEAM_WAITING_FOR_PATIENT]: 'Waiting for a patient',
+  [StateCodes.CLINICAL_TEAM_WAITING_FOR_PREFERRED_ATTENDING]: 'Waiting for preferred attending',
+  [StateCodes.CLINICAL_TEAM_WAITING_FOR_ANY_ATTENDING]: 'Waiting for any attending',
+  [StateCodes.CLINICAL_TEAM_ATTENDING_MEETING]: 'Team presenting to attending',
+  [StateCodes.CLINICAL_TEAM_WAITING_FOR_PATIENT_ATTENDING_MEETING]: 'Waiting to see patient with attending',
+  [StateCodes.ATTENDING_WAITING_FOR_CLINICAL_TEAM]: 'Waiting for a clinical team',
+  [StateCodes.ATTENDING_WAITING_FOR_PATIENT_ATTENDING_MEETING]: 'Waiting to see patient',
+};
+
+const SCALE = 4.2; // px per minute
+const TICK_MINUTES = 15;
 
 interface TimelineProps {
   actors: Actor[];
-  message?: string;
 }
 
-export function Timeline({ actors, message }: TimelineProps) {
+export function Timeline({ actors }: TimelineProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   // Group actors by type, preserving simulation order
@@ -107,17 +100,18 @@ export function Timeline({ actors, message }: TimelineProps) {
   const handleMouseEnter = useCallback((id: string) => setHoveredId(id), []);
   const handleMouseLeave = useCallback(() => setHoveredId(null), []);
 
-  const timelineWidth = TOTAL_TICKS * 15 * SCALE;
+  // Extend the axis to the quarter hour after the last event of this session.
+  const lastEnd = actors.reduce((m, a) => Math.max(m, ...a.timeline.map((t) => t.end ?? t.start)), 180);
+  const tickCount = Math.ceil(lastEnd / TICK_MINUTES) + 1;
+  const timelineWidth = tickCount * TICK_MINUTES * SCALE;
 
   return (
-    <div className="bg-[#222] p-6 text-[#888] text-sm" style={{ fontFamily: '"Helvetica Neue", Arial, sans-serif' }}>
-      {message && (
-        <div className="mb-2 text-xs" dangerouslySetInnerHTML={{ __html: message }} />
-      )}
+    <div className="text-sm text-slate-600">
       {/* Time axis top */}
       <TimeRow
         actor={null}
         timelineWidth={timelineWidth}
+          tickCount={tickCount}
         highlightSet={null}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
@@ -129,6 +123,7 @@ export function Timeline({ actors, message }: TimelineProps) {
           key={a.id}
           actor={a}
           timelineWidth={timelineWidth}
+          tickCount={tickCount}
           highlightSet={highlightSet}
           onMouseEnter={handleMouseEnter}
           onMouseLeave={handleMouseLeave}
@@ -141,6 +136,7 @@ export function Timeline({ actors, message }: TimelineProps) {
           key={a.id}
           actor={a}
           timelineWidth={timelineWidth}
+          tickCount={tickCount}
           highlightSet={highlightSet}
           onMouseEnter={handleMouseEnter}
           onMouseLeave={handleMouseLeave}
@@ -153,6 +149,7 @@ export function Timeline({ actors, message }: TimelineProps) {
           key={a.id}
           actor={a}
           timelineWidth={timelineWidth}
+          tickCount={tickCount}
           highlightSet={highlightSet}
           onMouseEnter={handleMouseEnter}
           onMouseLeave={handleMouseLeave}
@@ -163,20 +160,18 @@ export function Timeline({ actors, message }: TimelineProps) {
       <TimeRow
         actor={null}
         timelineWidth={timelineWidth}
+          tickCount={tickCount}
         highlightSet={null}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         isLast={false}
       />
-      {/* Color legend */}
-      <div className="flex flex-wrap gap-x-4 gap-y-1 mt-4 pt-3 border-t border-white/10 text-[11px]">
-        <LegendItem color="rgb(51,153,102)" label="CT Meeting" />
-        <LegendItem color="rgb(51,125,135)" label="CT-Attending Meeting" />
-        <LegendItem color="rgb(51,102,160)" label="Attending Meeting" />
-        <LegendItem color="rgba(127,127,127,0.5)" label="Check-in / Check-out" />
-        <LegendItem color="rgba(224,192,0,0.6)" label="Wait (preferred)" border />
-        <LegendItem color="rgba(255,96,0,0.6)" label="Wait (attending)" border />
-        <LegendItem color="rgba(255,0,0,0.6)" label="Wait (any available)" border />
+      <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-200 pt-3 text-xs">
+        <LegendItem color={MEETING.team} label="Patient with clinical team" />
+        <LegendItem color={MEETING.handoff} label="Team presenting to attending" />
+        <LegendItem color={MEETING.attending} label="Patient with attending" />
+        <LegendItem color={NEUTRAL.bg} label="Check-in, check-out, huddle" />
+        <LegendItem color="#f47230" label="Waiting" border />
       </div>
     </div>
   );
@@ -185,6 +180,7 @@ export function Timeline({ actors, message }: TimelineProps) {
 interface TimeRowProps {
   actor: Actor | null; // null = time axis row
   timelineWidth: number;
+  tickCount: number;
   highlightSet: Set<string> | null;
   onMouseEnter: (id: string) => void;
   onMouseLeave: () => void;
@@ -193,7 +189,7 @@ interface TimeRowProps {
 
 function LegendItem({ color, label, border }: { color: string; label: string; border?: boolean }) {
   return (
-    <span className="flex items-center gap-1.5 text-gray-400">
+    <span className="flex items-center gap-1.5 text-slate-600">
       <span
         className="w-3 h-3 rounded-sm inline-block shrink-0"
         style={border
@@ -206,7 +202,7 @@ function LegendItem({ color, label, border }: { color: string; label: string; bo
   );
 }
 
-function TimeRow({ actor, timelineWidth, highlightSet, onMouseEnter, onMouseLeave, isLast }: TimeRowProps) {
+function TimeRow({ actor, timelineWidth, tickCount, highlightSet, onMouseEnter, onMouseLeave, isLast }: TimeRowProps) {
   const isTimeAxis = actor === null;
   const dimmed = highlightSet !== null && actor !== null && !highlightSet.has(actor.id);
 
@@ -222,36 +218,35 @@ function TimeRow({ actor, timelineWidth, highlightSet, onMouseEnter, onMouseLeav
     >
       {/* Label */}
       <div
-        className="shrink-0 overflow-hidden cursor-pointer select-none text-ellipsis whitespace-nowrap"
+        className="shrink-0 overflow-hidden cursor-pointer select-none text-ellipsis whitespace-nowrap text-slate-700"
         style={{ width: '10em' }}
         onMouseEnter={actor ? () => onMouseEnter(actor.id) : undefined}
         onMouseLeave={actor ? onMouseLeave : undefined}
       >
-        {actor?.id?.replace('ClinicalTeam', 'CT') ?? ''}
+        {actor?.id.replace('ClinicalTeam', 'Team').replace('-', ' ') ?? ''}
       </div>
       {/* Events track */}
       <div className="relative" style={{ width: timelineWidth, height: '1.6em' }}>
         {/* Tick marks */}
-        {Array.from({ length: TOTAL_TICKS }, (_, i) => {
-          const time = i * 15;
-          const isHour = i % 4 === 0;
+        {Array.from({ length: tickCount }, (_, i) => {
+          const time = i * TICK_MINUTES;
           return (
             <div
               key={`tick-${i}`}
               className="absolute top-0"
               style={{
                 left: time * SCALE,
-                width: 15 * SCALE,
+                width: TICK_MINUTES * SCALE,
                 height: '1.6em',
-                borderLeft: '1px solid rgba(127,127,127,0.4)',
-                color: isTimeAxis ? 'rgba(127,127,127,0.7)' : 'transparent',
+                borderLeft: '1px solid #e0e0e0',
+                color: isTimeAxis ? '#9e9e9e' : 'transparent',
                 textAlign: 'left',
                 paddingLeft: '0.5em',
                 fontSize: '85%',
                 lineHeight: '1.6em',
               }}
             >
-              {isTimeAxis ? Simulation.formatTime(time) : ''}
+              {isTimeAxis ? clockTime(time).replace(/ [AP]M$/, '') : ''}
             </div>
           );
         })}
@@ -260,7 +255,7 @@ function TimeRow({ actor, timelineWidth, highlightSet, onMouseEnter, onMouseLeav
           const end = event.end ?? 0;
           const duration = end - event.start;
           if (duration <= 0) return null;
-          const style = STATE_COLORS[event.stateCode] ?? { bg: '#555', color: '#aaa' };
+          const style = STATE_COLORS[event.stateCode] ?? { bg: '#90a4ae', color: '#fff' };
           if (style.bg === 'transparent') return null;
           const label = Math.round(duration);
           return (
@@ -274,13 +269,14 @@ function TimeRow({ actor, timelineWidth, highlightSet, onMouseEnter, onMouseLeav
                 lineHeight: '1.6em',
                 background: style.bg,
                 color: style.color,
-                boxShadow: style.border ?? 'inset 0 0 0 1px rgba(0,0,0,0.25)',
-                borderLeft: '1px solid #222',
-                opacity: 0.9,
-                fontSize: duration * SCALE < 20 ? '0' : 'inherit',
+                boxShadow: style.border ?? 'none',
+                borderLeft: '1px solid #f5f5f5',
+                borderRadius: '1px',
+                fontSize: duration * SCALE < 20 ? '0' : '11px',
+                fontWeight: 600,
                 overflow: 'hidden',
               }}
-              title={`${StateLabels[event.stateCode]} (${duration.toFixed(1)} min)`}
+              title={`${STATE_NAMES[event.stateCode] ?? 'Other'}: ${duration.toFixed(1)} min (${clockTime(event.start)} – ${clockTime(end)})`}
             >
               {label}
             </div>

@@ -1,13 +1,19 @@
 /**
- * Enriched event log: generates a clinically-realistic process with
- * branching, optional activities, rework loops, and cross-connections.
- * Creates a Celonis-quality DFG with 15+ activities and complex topology.
+ * Decomposed event log: an ILLUSTRATIVE refinement of the simulator output.
+ *
+ * The simulator tracks five patient states. To give the process explorer a
+ * richer graph, each simulated phase is split into named sub-activities by
+ * case type, and optional steps (labs, imaging, referrals…) are added with
+ * fixed probabilities. Phase boundaries and case types are real simulation
+ * output; the sub-activity names, their share of each phase and the optional
+ * steps are assumptions made here, not measurements. The UI must label this
+ * view as illustrative wherever it is shown.
  */
-import type { Actor } from '@/core/actor';
 import { StateCodes } from '@/core/actor';
-import type { ProcessEvent, Case, EventLog } from './types';
+import { MIN_WAIT, lastEnd, toCase } from './event-log';
+import type { EventLog, PatientTrace, ProcessEvent } from './types';
 
-// Simple hash for deterministic pseudo-random decisions per case
+/** Deterministic per-case hash so optional steps are stable across renders. */
 function hashCode(s: string): number {
   let h = 0;
   for (let i = 0; i < s.length; i++) {
@@ -17,9 +23,10 @@ function hashCode(s: string): number {
 }
 
 function chance(caseId: string, salt: string, prob: number): boolean {
-  return (hashCode(caseId + salt) % 1000) < prob * 1000;
+  return hashCode(caseId + salt) % 1000 < prob * 1000;
 }
 
+/** Start times of consecutive sub-activities that split [start, end] by `fractions`. */
 function splitDuration(start: number, end: number, fractions: number[]): number[] {
   const dur = end - start;
   const times = [start];
@@ -31,16 +38,10 @@ function splitDuration(start: number, end: number, fractions: number[]): number[
   return times;
 }
 
-export function extractEnrichedEventLog(
-  sim: { actors: Actor[]; time: number },
-): EventLog {
-  const events: ProcessEvent[] = [];
-  const cases: Case[] = [];
-  const patients = sim.actors.filter((a) => a.type === 'Patient');
-
-  for (const patient of patients) {
+export function extractEnrichedEventLog(patients: PatientTrace[]): EventLog {
+  const cases = patients.map((patient) => {
     const caseEvents: ProcessEvent[] = [];
-    const caseType = patient.caseType ?? 'uc';
+    const caseType = patient.caseType;
     const id = patient.id;
 
     // Collect timeline events by state code for timing
@@ -56,7 +57,7 @@ export function extractEnrichedEventLog(
     const checkout = getEvent(StateCodes.PATIENT_CHECKING_OUT);
 
     const push = (activity: string, timestamp: number) => {
-      caseEvents.push({ caseId: id, activity, timestamp, stateCode: 0 });
+      caseEvents.push({ caseId: id, activity, timestamp });
     };
 
     // === CHECK-IN PHASE ===
@@ -67,10 +68,10 @@ export function extractEnrichedEventLog(
     }
 
     // === WAITING PHASE ===
-    if (waitPref) {
+    if (waitPref && waitPref.end! - waitPref.start >= MIN_WAIT) {
       push('Waiting Room', waitPref.start);
     }
-    if (waitAny) {
+    if (waitAny && waitAny.end! - waitAny.start >= MIN_WAIT) {
       push('Queue Reassignment', waitAny.start);
     }
 
@@ -158,11 +159,7 @@ export function extractEnrichedEventLog(
       push('Follow-up Scheduling', ts[2]);
     }
 
-    events.push(...caseEvents);
-    const variant = caseEvents.map((e) => e.activity).join(' -> ');
-    cases.push({ id, events: caseEvents, variant });
-  }
-
-  events.sort((a, b) => a.timestamp - b.timestamp);
-  return { events, cases };
+    return toCase(id, caseEvents, lastEnd(patient));
+  });
+  return { cases };
 }

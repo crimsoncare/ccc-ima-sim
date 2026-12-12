@@ -1,12 +1,13 @@
 {
   "name": "ccc-ima-sim",
   "version": "1.0.0",
-  "description": "Try it out [here](https://crimsoncare.github.io/ccc-ima-sim)",
+  "description": "Clinic flow simulator and process-mining explorer for the Crimson Care Collaborative IMA clinic",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
   },
@@ -14,16 +15,12 @@
     "type": "git",
     "url": "https://github.com/crimsoncare/ccc-ima-sim"
   },
-  "keywords": [],
-  "author": "",
   "license": "ISC",
   "dependencies": {
     "@tanstack/react-router": "^1.168.3",
-    "@xyflow/react": "^12.10.1",
     "elkjs": "^0.11.1",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
-    "recharts": "^3.8.0",
     "zustand": "^5.0.12"
   },
   "devDependencies": {
@@ -39,5 +36,7 @@
     "typescript": "^6.0.2",
     "vite": "^8.0.2",
     "vitest": "^4.1.1"
-  }
+  },
+  "private": true,
+  "packageManager": "pnpm@10.28.0"
 }

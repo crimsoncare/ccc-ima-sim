@@ -2,7 +2,7 @@
  * Simulation engine ported from legacy/js/simulation.js
  */
 import { rbeta } from './math';
-import { Actor, StateCodes, StateLabels, type TimelineEvent } from './actor';
+import { Actor, StateCodes } from './actor';
 import type { Scheduler } from './scheduler';
 
 export interface Distribution {

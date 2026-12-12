@@ -1,82 +1,29 @@
 /**
- * Extract and analyze process variants from event log.
+ * Process variants: the distinct end-to-end activity sequences in a log.
  */
-import type { EventLog, Variant, Case } from './types';
+import type { EventLog, Variant } from './types';
 
+/** Variants sorted by frequency (descending), numbered #1, #2, … in that order. */
 export function extractVariants(eventLog: EventLog): Variant[] {
-  const variantMap = new Map<string, { activities: string[]; caseIds: string[] }>();
+  const byKey = new Map<string, { activities: string[]; caseIds: string[] }>();
 
-  for (const caseData of eventLog.cases) {
-    const key = caseData.variant;
-    const existing = variantMap.get(key);
+  for (const c of eventLog.cases) {
+    const existing = byKey.get(c.variant);
     if (existing) {
-      existing.caseIds.push(caseData.id);
+      existing.caseIds.push(c.id);
     } else {
-      variantMap.set(key, {
-        activities: caseData.events.map((e) => e.activity),
-        caseIds: [caseData.id],
-      });
+      byKey.set(c.variant, { activities: c.events.map((e) => e.activity), caseIds: [c.id] });
     }
   }
 
   const totalCases = eventLog.cases.length;
-  const variants: Variant[] = [];
-  let id = 1;
-
-  for (const [_key, data] of variantMap) {
-    variants.push({
-      id: `#${id}`,
-      activities: data.activities,
-      frequency: data.caseIds.length,
-      caseIds: data.caseIds,
-      percentage: totalCases > 0 ? (data.caseIds.length / totalCases) * 100 : 0,
-    });
-    id++;
-  }
-
-  // Sort by frequency descending
-  variants.sort((a, b) => b.frequency - a.frequency);
-
-  // Re-number after sort
-  variants.forEach((v, i) => {
-    v.id = `#${i + 1}`;
-  });
-
-  return variants;
-}
-
-/**
- * Get cases covered by a set of variants.
- */
-export function getCasesForVariants(variants: Variant[]): Set<string> {
-  const caseIds = new Set<string>();
-  for (const variant of variants) {
-    for (const caseId of variant.caseIds) {
-      caseIds.add(caseId);
-    }
-  }
-  return caseIds;
-}
-
-/**
- * Sort variants by various criteria.
- */
-export type VariantSortBy = 'frequency' | 'activity_count' | 'throughput';
-
-export function sortVariants(
-  variants: Variant[],
-  sortBy: VariantSortBy = 'frequency',
-): Variant[] {
-  const sorted = [...variants];
-  switch (sortBy) {
-    case 'frequency':
-      sorted.sort((a, b) => b.frequency - a.frequency);
-      break;
-    case 'activity_count':
-      sorted.sort((a, b) => b.activities.length - a.activities.length);
-      break;
-    default:
-      sorted.sort((a, b) => b.frequency - a.frequency);
-  }
-  return sorted;
+  return Array.from(byKey.values())
+    .sort((a, b) => b.caseIds.length - a.caseIds.length)
+    .map((v, i) => ({
+      id: `#${i + 1}`,
+      activities: v.activities,
+      frequency: v.caseIds.length,
+      caseIds: v.caseIds,
+      percentage: totalCases > 0 ? (v.caseIds.length / totalCases) * 100 : 0,
+    }));
 }

@@ -101,7 +101,7 @@ export class Scheduler {
     const duration = sim.getDuration('ct_atp_meeting');
     const stateCode = StateCodes.CLINICAL_TEAM_ATTENDING_MEETING;
     clinicalTeam.setState(stateCode, sim.time, duration);
-    (clinicalTeam as any).attending = attending;
+    clinicalTeam.attending = attending;
     attending.setState(stateCode, sim.time, duration);
   }
 
@@ -288,7 +288,7 @@ export class Scheduler {
         clinicalTeam.currentState ===
         StateCodes.CLINICAL_TEAM_WAITING_FOR_PATIENT_ATTENDING_MEETING
       ) {
-        const attending = (clinicalTeam as any).attending as Actor;
+        const attending = clinicalTeam.attending!;
         if (
           attending.currentState ===
           StateCodes.ATTENDING_WAITING_FOR_PATIENT_ATTENDING_MEETING
